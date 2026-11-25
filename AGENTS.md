@@ -196,3 +196,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - 归档区收集到的历史任务号会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除。下一轮复用 `T01` 时，上一轮归档的 `T01` 不会提前解锁本轮依赖它的 `WAITING` 任务。
 - `sync` 统计分支提交数前先用 `git show-ref` 判断分支存在，缺失分支直接记 0。可能写 stderr 的外部命令统一临时降级处理，避免 Windows PowerShell 5.1 的 `Stop` 模式误炸停。
 - `help`、`dispatch` 提示以及 `sync` 写入 `STATE.md` 的下一步指令统一使用可直接复制的完整命令前缀，不再输出简写命令。
+- `.gitattributes` 锁定 `.ai/hooks/pre-commit` 为 LF 换行，避免 Windows 检出后 shebang 带 CR 导致钩子失效。该文件与 `.gitignore` 同属允许提交到 `main` 的配置文件。

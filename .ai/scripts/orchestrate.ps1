@@ -472,7 +472,7 @@ $($rows -join "`n")
         }
         Write-Host "  [PASS] 全部 $($changedFiles.Count) 个改动文件均在白名单内。" -ForegroundColor Green
 
-        # 门禁 4：反幻觉实测 —— 脚本亲自在沙盒重跑 verify_cmd
+        # 门禁 4：反幻觉实测，脚本亲自在沙盒重跑 verify_cmd
         if ($doc.config -and (-not [string]::IsNullOrWhiteSpace($doc.config.verify_cmd))) {
             Write-Host "[2/6] 正在沙盒内重跑验收命令以防 AI 幻觉: $($doc.config.verify_cmd)" -ForegroundColor Cyan
             Push-Location $wtPath
