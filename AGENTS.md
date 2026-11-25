@@ -19,9 +19,9 @@
 ### 角色 A：主会话（Master Orchestrator · 永远驻留 `main` 分支）
 
 #### 1. 唤醒与全局感知（每次对话第一步）
-- 优先读取 `docs/STATE.md` 和 `docs/PROJECT_MAP.md`（了解项目现状与最新进度，**无需翻阅历史归档或子会话聊天记录**）。
-- 若 `STATE.md` 显示有任务处于 `READY_FOR_MERGE`：指导用户运行 `.\.ai\scripts\orchestrate.ps1 collect <Txx>` 完成硬校验合并与自动解锁。
-- 若有任务处于 `BLOCKED` 或 `STALLED`：读取对应 Worktree 下的任务文档与 `.ai/logs/<Txx>.log` 定位卡点并给出修正方案。
+- 先运行 `.\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板，再读取 `docs/STATE.md` 的 `AUTO-BOARD` 区块和 `docs/PROJECT_MAP.md`。`sync` 会穿透各 Worktree 读取实时状态、统计分支提交数、检测日志停滞，并把结果写入 `STATE.md`，主控无需翻阅历史归档或子会话聊天记录。
+- 若看板显示有任务处于 `READY_FOR_MERGE`：指导用户运行 `.\.ai\scripts\orchestrate.ps1 collect <Txx>` 完成硬校验合并与自动解锁。
+- 若有任务处于 `BLOCKED` 或 `STALLED`：读取对应 Worktree 下的任务文档与 `.ai/logs/<Txx>.log` 定位卡点并给出修正方案。需要彻底重建失败沙盒时，运行 `.\.ai\scripts\orchestrate.ps1 drop <Txx>` 安全卸载目录映射并销毁分支。
 - 若存在新解锁为 `READY` 的任务：直接提示用户运行 `.\.ai\scripts\orchestrate.ps1 dispatch` 派发下一波次。
 
 #### 2. 新需求启动流（M / L 级任务；2 文件以内小 Bug 可跳过文档直接切 `fix/` 分支）
@@ -30,7 +30,7 @@
 3. **并发波次拆解 (`docs/tasks/Txx-*.md`)**：
    - 将任务拆分为文件白名单**零重叠**的原子卡片，无依赖任务设为 `status: READY`（Wave 1），有前置依赖的任务设为 `status: WAITING` 并在 `depends_on` 中填好前置编号（如 `["T01", "T02"]`，后续由脚本自动解锁）。
    - 每张任务卡必须严格按第四节模板包含 `TASK-CONFIG` JSON 块（白名单与校验命令）和人类易懂的 MVE 验收底线。
-   - 提交文档到 `main` 后，提示用户运行 `.\.ai\scripts\orchestrate.ps1 dispatch`。
+   - 提交文档到 `main` 后，提示用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` 派发沙盒，随后运行同形式的 `sync` 命令查看实时进度。
 
 ---
 
@@ -54,7 +54,7 @@
 ---
 
 ## 三、 收尾复盘与迭代闭环 (`docs/04_REVIEW.md`)
-当 `docs/tasks/` 清空（全部任务归档完毕）且主干回归测试（如 `python evals/run.py`）全绿后，主会话生成 `docs/04_REVIEW.md` 记录本次版本汇总、评测得分与遗留优化点（`NEXT-01`），作为下一轮 `01_INTENT.md` 的起点。
+当 `docs/tasks/` 清空（全部任务归档完毕）且主干回归测试（如 `python evals/run.py`）全绿后，主会话生成 `docs/04_REVIEW.md` 记录本次版本汇总、评测得分与遗留优化点（`NEXT-01`），作为下一轮 `01_INTENT.md` 的起点。`sync` 在无活跃任务时会在 `STATE.md` 的看板中标记 `ALL_DONE` 并给出这条收尾指令。
 
 ---
 
@@ -116,3 +116,61 @@ branch: feat/T01-slug
 ```
 <!-- HANDOVER-END -->
 ```
+
+---
+
+## 五、 调度引擎 V3 接口规范（`orchestrate.ps1`）
+
+**结论：引擎共 5 个命令，分别是 `dispatch`、`sync`、`collect`、`drop`、`help`。旧版的 `init` 与 `status` 已移除，初始化只做一次，巡检统一由 `sync` 承担。**
+
+### 1. 调用方式
+
+本机 PowerShell 执行策略会拦截直接运行的 `.ps1`，请用下面这条完整命令，把末尾的 `help` 替换成实际命令即可，无需自己拼接路径：
+
+```powershell
+cd F:\codex-workspace\project-demo
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help
+```
+
+### 2. 命令清单
+
+| 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
+| --- | --- | --- | --- |
+| `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 在终端打印五个命令的简明用法 | 无 |
+| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，在父目录创建 `../<repo>-wt-<Txx>` 沙盒与 `feat/Txx-*` 分支，映射共享依赖目录并复制测试环境文件，然后打印每个沙盒的一键口令 | 主仓库根目录，任务卡已写好 `branch` 字段 |
+| `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取任务文档实时状态，统计分支提交数，检测日志停滞，把结果局部刷新到 `docs/STATE.md` 的 `AUTO-BOARD` 区块并给出下一步指令 | 无，任何时刻可运行 |
+| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 对 `READY_FOR_MERGE` 任务执行六道门禁，通过后 squash 合并回 `main`、移动归档任务卡、追加 `PROJECT_MAP.md`、自动解锁下游任务、清理沙盒与分支并重跑 `sync` | 主仓库在 `main` 分支且工作区干净，沙盒无未提交改动 |
+| `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 交互确认后安全销毁指定任务的沙盒与临时分支，先解除 Junction 映射防止误伤主仓库依赖，用于失败任务彻底重建 | 无，执行后会要求输入 `y` 确认 |
+
+### 3. `collect` 的六道门禁
+
+全部通过才会合并，任意一道失败立即终止，不会污染 `main`：
+
+1. 主仓库状态核验：必须在 `main` 分支且 `git status --porcelain` 为空。
+2. 沙盒漏提交检查：沙盒有未提交改动则拒绝合并，防止丢代码。
+3. 交接回执完整性：`HANDOVER` JSON 缺失或 `mve_passed` 不为 `true` 则拒绝合并。
+4. 文件白名单物理核查：逐条比对 `git diff --name-only main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截。
+5. 验收命令实测：脚本亲自在沙盒内重跑 `verify_cmd`，退出码非 0 则拦截，防止编造测试输出。
+6. 主干集成冒烟：若配置了 `$SmokeTestCmd`，合并前在 `main` 上执行一次全量回归，失败则中止提交并保留现场。
+
+合并方式为 `git merge --squash`，提交信息为 `feat(<Txx>): <标题> [门禁通过并已归档]`。
+
+### 4. 引擎顶部可调配置
+
+修改 `orchestrate.ps1` 开头「用户项目个性化配置区」的下列变量：
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `$SharedDepDirs` | `@("node_modules", ".venv", "venv")` | 派发时通过 Windows Junction 零拷贝映射到沙盒的依赖目录 |
+| `$CopyEnvFiles` | `@(".env.test", ".env.example")` | 派发时复制到沙盒的测试环境文件，严禁把 `.env` 生产密钥加入 |
+| `$SmokeTestCmd` | `""` | 合并前主干冒烟命令，留空表示跳过 |
+| `$HeadlessAgentCmd` | `""` | 无头子会话命令模板，留空表示只建沙盒并打印一键口令，模板中用 `{PROMPT}` 占位 |
+| `$StallMinutes` | `10` | `RUNNING` 任务的日志超过该分钟数无更新则标记 `STALLED` |
+
+### 5. 旧版到 V3 的迁移对照
+
+| 旧版写法 | V3 替代写法 | 说明 |
+| --- | --- | --- |
+| `orchestrate.ps1 init` | 无需替代，初始化只做一次 | 首次手工执行 `git init -b main` 与 `git config core.hooksPath .ai/hooks`，之后不再需要 |
+| `orchestrate.ps1 status` | `orchestrate.ps1 sync` | `sync` 除打印状态外还会刷新 `STATE.md` 看板并检测卡死 |
+| `STATE.md` 的 `MATRIX-START` 区块 | `STATE.md` 的 `AUTO-BOARD` 区块 | 旧矩阵标记已失效，`sync` 只刷新 `AUTO-BOARD`，区块外内容主控可自由记录 |
