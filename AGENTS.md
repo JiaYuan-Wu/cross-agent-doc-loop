@@ -167,9 +167,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 合并方式为 `git merge --squash`，提交信息为 `feat(<Txx>): <标题> [门禁通过并已归档]`。
 
-**提交与 pre-commit 钩子的协作机制（关键）**：`git merge --squash` 会把业务代码暂存到 `main` 的暂存区，而防直推钩子默认禁止在 `main` 提交任何业务代码。脚本在 Commit 前设置 `AI_SQUASH_MERGE=1`，并把本任务的白名单写入 `.ai/logs/.squash_allowlist`（该目录已被 `.gitignore` 忽略）。钩子必须同时看到这个环境变量和白名单文件，才逐个核对暂存文件并只放行白名单内的业务代码。缺少任一条件，或暂存文件超出白名单，一律拦截。因此严禁手工创建该白名单文件来绕过红线，门禁 4 的白名单核查才是唯一授权来源。
+**提交与 pre-commit 钩子的协作机制（关键）**：`git merge --squash` 会把业务代码暂存到 `main` 的暂存区，而防直推钩子默认禁止在 `main` 提交任何业务代码。脚本在 Commit 前设置 `AI_SQUASH_MERGE=1`，并把门禁 3 已核验的实际改动路径写入 `.ai/logs/.squash_allowlist`（该目录已被 `.gitignore` 忽略）。钩子必须同时看到这个环境变量和白名单文件，才逐个核对暂存文件并只放行白名单内的业务代码。缺少任一条件，或暂存文件超出白名单，一律拦截。因此严禁手工创建该白名单文件来绕过红线，门禁 3 的白名单核查才是唯一授权来源。
 
-白名单文件由脚本以纯 LF 换行写入，钩子读取时剥离历史 CRLF 残留，并按大小写敏感做整行精确匹配，既消除 Windows 换行差异导致的误拦截，也不放宽白名单边界。钩子在所有分支统一拦截 `.env`、`*.key`、`*.pem` 等密钥文件；在 `main` 上用 NUL 分隔读取暂存路径，含空格、中文或特殊字符的路径不会拆词，删除已跟踪业务代码同样会被拦截。
+白名单文件由脚本以纯 LF 换行写入，内容取自 `git diff` 的真实路径，与钩子的严格大小写匹配同源，避免两侧标准打架造成 Squash 合并后归档到一半被拦的脏现场。钩子读取时剥离历史 CRLF 残留。钩子在所有分支统一拦截新增和修改的 `.env`、`*.key`、`*.pem` 等密钥文件，删除误提交的密钥属于清理动作予以放行；在 `main` 上用 NUL 分隔读取暂存路径，含空格、中文或特殊字符的路径不会拆词，重命名会拆成删除与新增两条记录，删除已跟踪业务代码同样会被拦截。临时文件创建失败时钩子阻断提交，并用退出陷阱清理临时文件。
 
 ### 4. 引擎顶部可调配置
 
@@ -197,3 +197,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - `sync` 统计分支提交数前先用 `git show-ref` 判断分支存在，缺失分支直接记 0。可能写 stderr 的外部命令统一临时降级处理，避免 Windows PowerShell 5.1 的 `Stop` 模式误炸停。
 - `help`、`dispatch` 提示以及 `sync` 写入 `STATE.md` 的下一步指令统一使用可直接复制的完整命令前缀，不再输出简写命令。
 - `.gitattributes` 锁定 `.ai/hooks/pre-commit` 为 LF 换行，避免 Windows 检出后 shebang 带 CR 导致钩子失效。该文件与 `.gitignore` 同属允许提交到 `main` 的配置文件。
+- `collect` 在门禁 3 前校验沙盒当前分支与任务卡 `branch` 一致，并检查 `git diff` 退出码，避免差异核验失败仍继续归档。
+- `collect` 查找任务单使用精确匹配 `^Txx(-|$)`，防止 `T1` 误匹配 `T10`。
+- `dispatch` 先校验主仓库处于 `main`，遍历 READY 任务时校验 `task_id` 与 `branch` 非空，残缺任务卡跳过并告警。
+- 写入 `PROJECT_MAP.md` 与 `STATE.md` 表格前统一转义竖线、压平换行，避免 `Any | None` 这类内容撑坏表格列数。

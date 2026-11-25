@@ -72,6 +72,15 @@ $LogsDir    = Join-Path $RepoRoot ".ai\logs"
 # 所有终端提示与 STATE.md 下一步指令统一使用可直接复制的完整命令
 $RunPrefix  = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$RepoRoot\.ai\scripts\orchestrate.ps1`""
 
+# Markdown 表格单元格防呆：竖线转义，换行压成空格，避免撑坏表格列数
+function Format-MarkdownCell {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return "" }
+    $safe = $Text -replace '[\r\n]+', ' '
+    $safe = $safe -replace '\|', '\\|'
+    return $safe
+}
+
 function Extract-JsonSection {
     param([string]$Content, [string]$StartTag, [string]$EndTag)
     $pattern = "(?s)$([regex]::Escape($StartTag)).*?```json\s*(.*?)\s*```.*?$([regex]::Escape($EndTag))"
@@ -217,7 +226,9 @@ function Update-ProjectMap {
     }
     $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
     $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { $Doc.title }
-    $row = "| $(Get-Date -Format 'yyyy-MM-dd') | ``$($Doc.task_id)`` | ``$files`` | $iface |"
+    $filesCell = Format-MarkdownCell $files
+    $ifaceCell = Format-MarkdownCell $iface
+    $row = "| $(Get-Date -Format 'yyyy-MM-dd') | ``$($Doc.task_id)`` | ``$filesCell`` | $ifaceCell |"
     Add-Content -Path $MapFile -Value $row -Encoding UTF8
     Write-Host "  [MAP] 已自动更新项目现状地图: docs/PROJECT_MAP.md" -ForegroundColor DarkCyan
 }
@@ -232,6 +243,10 @@ switch ($Command) {
     }
 
     "dispatch" {
+        if (((git rev-parse --abbrev-ref HEAD).Trim()) -ne "main") {
+            Write-Host "[BLOCKED] dispatch 必须在 main 分支执行，请先 git checkout main。" -ForegroundColor Red
+            exit 1
+        }
         # 新 Worktree 从 main 切出，未提交的 02_SPEC.md 与任务卡必须先落地
         $dirtyDocs = (git status --porcelain -- docs/)
         if (-not [string]::IsNullOrWhiteSpace($dirtyDocs)) {
@@ -248,6 +263,10 @@ switch ($Command) {
         $dispatched = @()
         Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
             $doc = Parse-TaskDoc -FilePath $_.FullName
+            if ([string]::IsNullOrWhiteSpace($doc.task_id) -or [string]::IsNullOrWhiteSpace($doc.branch)) {
+                Write-Host "[WARN] 任务卡 $($_.Name) 缺少 task_id 或 branch，已跳过，请先补全。" -ForegroundColor Yellow
+                return
+            }
             if ($doc.status -ne "READY") { return }
 
             $id     = $doc.task_id.ToUpper()
@@ -348,7 +367,9 @@ switch ($Command) {
                     elseif ($liveDoc.handover.next_action) { $note = $liveDoc.handover.next_action }
                 }
 
-                $rows += "| ``$id`` | $($liveDoc.title) | Wave $($liveDoc.wave) | **$status** | $commits | $note |"
+                $titleCell = Format-MarkdownCell $liveDoc.title
+                $noteCell  = Format-MarkdownCell $note
+                $rows += "| ``$id`` | $titleCell | Wave $($liveDoc.wave) | **$status** | $commits | $noteCell |"
                 Write-Host ("  [{0,-15}] {1} (Commits:{2}) -> {3}" -f $status, $id, $commits, $note)
             }
         }
@@ -414,7 +435,10 @@ $($rows -join "`n")
             exit 1
         }
 
-        $mainTaskFile = Get-ChildItem -Path $TasksDir -Filter "$id*.md" | Select-Object -First 1
+        # 精确匹配 T01-*.md 或 T01.md，防止 T1 误匹配 T10
+        $mainTaskFile = Get-ChildItem -Path $TasksDir -Filter "T*.md" |
+            Where-Object { $_.BaseName -match ("^" + [regex]::Escape($id) + "(-|$)") } |
+            Select-Object -First 1
         if (-not $mainTaskFile) {
             Write-Host "[ERROR] 在 docs/tasks/ 中未找到任务 $id。" -ForegroundColor Red
             exit 1
@@ -450,6 +474,11 @@ $($rows -join "`n")
 
         # 门禁 3：物理文件白名单硬核查（防越界重构）
         Write-Host "[1/6] 正在执行文件白名单物理核查..." -ForegroundColor Cyan
+        $wtBranch = ((git -C $wtPath rev-parse --abbrev-ref HEAD).Trim())
+        if ($wtBranch -ne $branch) {
+            Write-Host "[BLOCKED] 沙盒当前分支为 '$wtBranch'，与任务卡声明的 '$branch' 不一致，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
         $allowed = New-Object System.Collections.Generic.HashSet[string]
         [void]$allowed.Add(("docs/tasks/$($mainTaskFile.Name)").ToLower())
         if ($doc.config -and $doc.config.whitelist) {
@@ -459,7 +488,12 @@ $($rows -join "`n")
                 [void]$allowed.Add($norm)
             }
         }
-        $changedFiles = @(git diff --name-only "main...$branch") | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        $diffOut = @(git diff --name-only "main...$branch")
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[BLOCKED] 核验分支差异失败（git diff 退出码 $LASTEXITCODE），拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+        $changedFiles = $diffOut | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
         $violations = @()
         foreach ($cf in $changedFiles) {
             $normCf = ($cf.Trim() -replace '\\', '/').ToLower()
@@ -521,16 +555,11 @@ $($rows -join "`n")
         Update-ProjectMap -Doc $doc
         $unlocked = Unlock-DependentTasks
 
-        # 将任务白名单写入被 gitignore 的临时文件，供 pre-commit 钩子精确放行
-        # 钩子仅在 AI_SQUASH_MERGE=1 且本文件存在时放行，且只放行文件内列出的路径
+        # 授权来源必须是门禁 3 已核验的 Git 实际路径，与 pre-commit 的严格大小写匹配保持同一套标准
+        # 绝不填写任务卡 whitelist 的原始写法，避免门禁 3 忽略大小写放行、钩子严格匹配拦截的半归档现场
         New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
         $allowlistFile = Join-Path $LogsDir ".squash_allowlist"
-        $allowLines = @("docs/tasks/$($mainTaskFile.Name)")
-        if ($doc.config -and $doc.config.whitelist) {
-            foreach ($w in $doc.config.whitelist) {
-                $allowLines += (($w.ToString() -replace '\\', '/') -replace '^\./', '')
-            }
-        }
+        $allowLines = @($changedFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         # 强制纯 LF：WriteAllLines 在 Windows 下写 CRLF，会让 Git Bash 的 grep -Fxq 整行匹配失败
         $allowText = ($allowLines -join "`n") + "`n"
         [IO.File]::WriteAllText($allowlistFile, $allowText, (New-Object Text.UTF8Encoding($false)))
