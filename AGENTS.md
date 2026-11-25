@@ -43,11 +43,21 @@
 2. **状态声明**：仅阅读 `docs/02_SPEC.md` 与本任务文档，将顶部 `status` 改为 `RUNNING`。
 3. **测试驱动实现**：严格按 `whitelist`、交付形式与测试案例（`TC-01`~`TC-03`）编写代码与单测，循环运行 `verify_cmd` 直到 100% 通过。
 4. **MVE 实测验证**：亲自运行 1 分钟可感演示命令，获取真实输出。
-5. **写入严格 JSON 交接回执**：
-   - 将文档顶部 YAML 的 `status` 改为 `READY_FOR_MERGE`（或 `BLOCKED`）。
-   - 同步修改 `<!-- HANDOVER-START -->` 内 JSON 的两个字段：`"status"` 改为 `"READY_FOR_MERGE"`（或 `"BLOCKED"`），`"mve_passed"` 改为 `true`。仅改 YAML 不改 JSON 会被 `collect` 门禁 3 直接拦截，因为脚本读取的交接状态来自 JSON。
-   - 严格按格式填写 JSON 代码块，不得破坏语法（脚本将直接反序列化读取），并如实填写 `delivered_files`、`public_interface`、`mve_evidence`。
-   - 在当前分支执行 `git add . && git commit -m "feat(Txx): 完成实现与交接回执"`，结束任务。
+5. **写入严格 JSON 交接回执**：只按下面两条分支之一执行，严禁混合。YAML 顶部 `status` 与 JSON 内 `"status"` 必须始终一致，因为 `sync` 与 `collect` 读取的交接状态来自 JSON，仅改 YAML 会被 `collect` 门禁 3 直接拦截。
+
+   **分支 A 正常完成（测试全绿且 MVE 已实测通过）**：
+   - YAML 顶部 `status: READY_FOR_MERGE`。
+   - JSON 内 `"status": "READY_FOR_MERGE"`、`"mve_passed": true`。
+   - 如实填写 `delivered_files`、`public_interface`、`mve_evidence`、`next_action`。
+   - `"blockers"` 留空字符串 `""`。
+
+   **分支 B 遇阻退出（连续修复 3 次仍失败，或发现契约矛盾）**：
+   - YAML 顶部 `status: BLOCKED`。
+   - JSON 内 `"status": "BLOCKED"`、`"mve_passed": false`，保持 false，严禁改成 true。
+   - 在 `blockers` 写明具体卡点与排查线索（哪个命令失败、退出码、日志路径、已尝试的修复）；`next_action` 写明建议主控下一步做什么。
+   - `delivered_files`、`public_interface`、`mve_evidence` 按实际情况填写，未产出的字段留空字符串 `""`，不得编造。
+
+   JSON 代码块必须保持合法语法，脚本将直接反序列化读取。最后在当前分支执行 `git add . && git commit -m "feat(Txx): 完成实现与交接回执"`，结束任务。
 
 ---
 
