@@ -118,7 +118,7 @@ function Rebuild-StateMatrix {
     $content = Get-Content -LiteralPath $StateFile -Raw -Encoding UTF8
     $content = [regex]::Replace(
         $content,
-        '(?s)<!-- MATRIX-START -->.*?<!-- MATRIX-END -->',
+        '(?ms)^<!-- MATRIX-START -->\r?$\r?\n.*?\r?\n^<!-- MATRIX-END -->\r?$',
         "<!-- MATRIX-START -->`n$matrix`n<!-- MATRIX-END -->"
     )
     [IO.File]::WriteAllText($StateFile, $content, (New-Object Text.UTF8Encoding($false)))
@@ -288,7 +288,10 @@ function Invoke-Collect {
     $ym = Get-Date -Format 'yyyy-MM'
     $archiveDir = Join-Path $ArchiveRoot $ym
     New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
-    git mv $doc.FullName (Join-Path $archiveDir $doc.Name) | Out-Null
+    $srcRel = "docs/tasks/$($doc.Name)"
+    $dstRel = "docs/archive/$ym/$($doc.Name)"
+    git mv $srcRel $dstRel | Out-Null
+    if ($LASTEXITCODE -ne 0) { Fail "任务卡归档失败" }
     Write-Ok "任务卡已归档到 docs/archive/$ym/"
 
     # 刷新状态矩阵并提交
