@@ -1,0 +1,30 @@
+#!/bin/sh
+# 防直推 main 本地钩子
+# 规则: main 分支只允许提交 docs/ .ai/ AGENTS.md .gitignore
+#       业务代码必须走 feat/Txx-* 或 fix/* 分支
+# 安装方式: git config core.hooksPath .ai/hooks  (由 orchestrate.ps1 init 自动完成)
+
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0
+
+if [ "$branch" != "main" ]; then
+  exit 0
+fi
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$staged" ] && exit 0
+
+violations=""
+for file in $staged; do
+  case "$file" in
+    docs/*|.ai/*|AGENTS.md|.gitignore) ;;
+    *) violations="$violations  $file\n" ;;
+  esac
+done
+
+if [ -n "$violations" ]; then
+  printf "\033[31m[pre-commit] 禁止向 main 直接提交业务代码，请切到 feat/Txx-* 或 fix/* 分支：\033[0m\n"
+  printf "$violations"
+  exit 1
+fi
+
+exit 0
