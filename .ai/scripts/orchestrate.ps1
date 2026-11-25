@@ -1,338 +1,519 @@
 ﻿<#
 .SYNOPSIS
-文档状态总线 + Git Worktree 并发隔离 调度引擎 V3
-
-.DESCRIPTION
-所有状态以 docs/ 文档为唯一事实来源。本脚本提供四个动作：
-  init      初始化 Git 仓库（仅首次），绑定 main 分支与钩子目录
-  dispatch  扫描任务卡，自动解锁依赖已满足的 WAITING 任务，并为 READY 任务创建 worktree 与 feat 分支
-  status    打印全局进度矩阵，不修改任何文件
-  collect <Txx>  硬校验（状态、回执 JSON、白名单、重跑 verify_cmd）通过后合并到 main 并归档任务卡
-
+    V3 最终版：文档状态总线 + 多 Worktree 并发调度 + 硬门禁校验 + 自动解锁归档引擎
 .EXAMPLE
-.\.ai\scripts\orchestrate.ps1 init
-.\.ai\scripts\orchestrate.ps1 dispatch
-.\.ai\scripts\orchestrate.ps1 status
-.\.ai\scripts\orchestrate.ps1 collect T01
+    .\.ai\scripts\orchestrate.ps1 dispatch          # 批量建并发 Worktree + 自动映射依赖目录 + 生成/拉起子会话
+    .\.ai\scripts\orchestrate.ps1 sync              # 穿透扫描各沙盒进度/提交数/卡死日志，局部刷新 docs/STATE.md
+    .\.ai\scripts\orchestrate.ps1 collect T01       # 白名单硬核查 -> 重跑验收命令 -> 合并 -> 冒烟 -> 移入归档 -> 写地图 -> 自动解锁下波
+    .\.ai\scripts\orchestrate.ps1 drop T01          # 安全解除依赖联接并销毁失败沙盒与分支
 #>
-[CmdletBinding()]
+
 param(
-    [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet('init', 'dispatch', 'status', 'collect')]
-    [string]$Action,
+    [Parameter(Position = 0)]
+    [ValidateSet("dispatch", "sync", "collect", "drop", "help")]
+    [string]$Command = "help",
 
     [Parameter(Position = 1)]
-    [string]$TaskId
+    [string]$TargetTaskId
 )
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = "Stop"
 
-# ---------------------------------------------------------------- 基础路径
-$RepoRoot   = (git rev-parse --show-toplevel).Trim()
-$TasksDir   = Join-Path $RepoRoot 'docs/tasks'
-$ArchiveRoot = Join-Path $RepoRoot 'docs/archive'
-$StateFile  = Join-Path $RepoRoot 'docs/STATE.md'
-$LogsDir    = Join-Path $RepoRoot '.ai/logs'
+# ======================== 用户项目个性化配置区 ========================
+# 1. Worktree 启动时自动通过 Windows 目录联接秒复用的依赖目录（免重复 install）
+$SharedDepDirs = @("node_modules", ".venv", "venv")
 
-# ---------------------------------------------------------------- 输出辅助
-function Write-Step { param($msg) Write-Host "[orchestrate] $msg" -ForegroundColor Cyan }
-function Write-Ok   { param($msg) Write-Host "[OK] $msg" -ForegroundColor Green }
-function Write-Warn2 { param($msg) Write-Host "[WARN] $msg" -ForegroundColor Yellow }
-function Fail {
-    param($msg)
-    Write-Host "[FAIL] $msg" -ForegroundColor Red
+# 2. Worktree 启动时自动复制的测试环境变量文件（严禁放生产密钥 .env）
+$CopyEnvFiles = @(".env.test", ".env.example")
+
+# 3. 合并回 main 提交前自动执行的全量冒烟/回归命令（留空 "" 则跳过；如 "pytest" 或 "python evals/run.py"）
+$SmokeTestCmd = ""
+
+# 4. 可选：无头并发 CLI Agent 命令模板（留空 "" 则只建沙盒并打印一键口令）
+#    示例（Claude Code 熔断限 25 步）：
+#    $HeadlessAgentCmd = 'claude -p "{PROMPT}" --max-turns 25 --allowedTools "Edit,Write,Bash,Read"'
+$HeadlessAgentCmd = ""
+
+# 5. 日志无响应判定为 STALLED（疑似卡死）的超时分钟数
+$StallMinutes = 10
+# ======================================================================
+
+$RepoRoot = (git rev-parse --show-toplevel 2>$null)
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($RepoRoot)) {
+    Write-Host "[ERROR] 当前目录不在 Git 仓库内。" -ForegroundColor Red
+    exit 1
+}
+$RepoRoot = (Resolve-Path $RepoRoot).Path
+if (Test-Path (Join-Path $RepoRoot ".git") -PathType Leaf) {
+    Write-Host "[ERROR] 请切回主仓库根目录执行此脚本，勿在子 Worktree 内运行。" -ForegroundColor Red
     exit 1
 }
 
-# ---------------------------------------------------------------- 仓库校验
-function Assert-Repo {
-    if (-not (Test-Path (Join-Path $RepoRoot '.git'))) {
-        Fail "当前目录不是 Git 仓库，请先执行: .\.ai\scripts\orchestrate.ps1 init"
+$RepoName   = Split-Path $RepoRoot -Leaf
+$ParentDir  = Split-Path $RepoRoot -Parent
+$TasksDir   = Join-Path $RepoRoot "docs\tasks"
+$ArchiveDir = Join-Path $RepoRoot "docs\archive"
+$StateFile  = Join-Path $RepoRoot "docs\STATE.md"
+$MapFile    = Join-Path $RepoRoot "docs\PROJECT_MAP.md"
+$LogsDir    = Join-Path $RepoRoot ".ai\logs"
+
+function Extract-JsonSection {
+    param([string]$Content, [string]$StartTag, [string]$EndTag)
+    $pattern = "(?s)$([regex]::Escape($StartTag)).*?```json\s*(.*?)\s*```.*?$([regex]::Escape($EndTag))"
+    if ($Content -match $pattern) {
+        try {
+            return ($Matches[1] | ConvertFrom-Json)
+        } catch {
+            Write-Host "[WARN] 解析 $StartTag JSON 失败: $_" -ForegroundColor Yellow
+            return $null
+        }
     }
+    return $null
 }
 
-function Assert-MainBranch {
-    $branch = (git rev-parse --abbrev-ref HEAD).Trim()
-    if ($branch -ne 'main') {
-        Fail "必须在 main 分支执行，当前分支是 $branch"
+function Parse-TaskDoc {
+    param([string]$FilePath)
+    $raw = Get-Content $FilePath -Raw -Encoding UTF8
+    $info = [ordered]@{
+        file_path = $FilePath
+        file_name = (Split-Path $FilePath -Leaf)
+        task_id   = ""
+        title     = ""
+        wave      = "1"
+        status    = "UNKNOWN"
+        branch    = ""
+        config    = $null
+        handover  = $null
     }
-}
 
-# ---------------------------------------------------------------- 文档解析
-function Get-TaskDocs {
-    if (-not (Test-Path $TasksDir)) { return @() }
-    return @(Get-ChildItem -LiteralPath $TasksDir -Filter 'T*.md' -File | Sort-Object Name)
-}
-
-function Get-ArchivedIds {
-    if (-not (Test-Path $ArchiveRoot)) { return @() }
-    return @(Get-ChildItem -LiteralPath $ArchiveRoot -Recurse -Filter 'T*.md' -File |
-        ForEach-Object { ($_.BaseName -split '[-.]')[0] } | Sort-Object -Unique)
-}
-
-function Read-Frontmatter {
-    param($path)
-    $content = Get-Content -LiteralPath $path -Raw -Encoding UTF8
-    $match = [regex]::Match($content, '(?ms)^---\s*\r?\n(.*?)\r?\n---')
-    $fm = @{}
-    if ($match.Success) {
-        foreach ($line in ($match.Groups[1].Value -split "\r?\n")) {
-            if ($line -match '^([A-Za-z_][A-Za-z0-9_]*):\s*(.*?)\s*$') {
-                $fm[$matches[1]] = $matches[2]
+    if ($raw -match '(?s)^---\r?\n(.*?)\r?\n---') {
+        foreach ($line in ($Matches[1] -split '\r?\n')) {
+            if ($line -match '^([a-z_]+):\s*(.+)$') {
+                $k = $Matches[1].Trim()
+                $v = ($Matches[2] -replace '\s+#.*$', '').Trim()
+                if ($info.Contains($k)) { $info[$k] = $v }
             }
         }
     }
-    return $fm
+    $info.config   = Extract-JsonSection -Content $raw -StartTag "<!-- TASK-CONFIG-START -->" -EndTag "<!-- TASK-CONFIG-END -->"
+    $info.handover = Extract-JsonSection -Content $raw -StartTag "<!-- HANDOVER-START -->"    -EndTag "<!-- HANDOVER-END -->"
+    return [PSCustomObject]$info
 }
 
-function Get-JsonBlock {
-    param($path, $marker)
-    $content = Get-Content -LiteralPath $path -Raw -Encoding UTF8
-    $pattern = '(?s)<!--\s*' + $marker + '-START\s*-->.*?' + '```json\s*(.*?)\s*```' +
-               '.*?<!--\s*' + $marker + '-END\s*-->'
-    $match = [regex]::Match($content, $pattern)
-    if (-not $match.Success) { return $null }
-    try { return ($match.Groups[1].Value | ConvertFrom-Json) } catch { return $null }
-}
-
-function Set-FrontmatterStatus {
-    param($path, $status)
-    $content = Get-Content -LiteralPath $path -Raw -Encoding UTF8
-    $content = [regex]::Replace($content, '(?m)^status:\s*.*$', "status: $status", 1)
-    [IO.File]::WriteAllText($path, $content, (New-Object Text.UTF8Encoding($false)))
-}
-
-function Rebuild-StateMatrix {
-    $rows = @('| 任务 | 标题 | 状态 | 分支 |', '| --- | --- | --- | --- |')
-    foreach ($doc in (Get-TaskDocs)) {
-        $fm = Read-Frontmatter $doc.FullName
-        $title = $fm['title']
-        if (-not $title) { $title = '(无标题)' }
-        $rows += "| $($fm['task_id']) | $title | $($fm['status']) | $($fm['branch']) |"
-    }
-    if (-not (Test-Path $StateFile)) {
-        Write-Warn2 "STATE.md 不存在，跳过刷新"
-        return
-    }
-    $matrix = $rows -join "`n"
-    $content = Get-Content -LiteralPath $StateFile -Raw -Encoding UTF8
-    $content = [regex]::Replace(
-        $content,
-        '(?ms)^<!-- MATRIX-START -->\r?$\r?\n.*?\r?\n^<!-- MATRIX-END -->\r?$',
-        "<!-- MATRIX-START -->`n$matrix`n<!-- MATRIX-END -->"
-    )
-    [IO.File]::WriteAllText($StateFile, $content, (New-Object Text.UTF8Encoding($false)))
-}
-
-# ---------------------------------------------------------------- 动作实现
-function Initialize-Repo {
-    if (Test-Path (Join-Path $RepoRoot '.git')) {
-        Write-Ok "Git 仓库已存在"
-    } else {
-        Write-Step "初始化 Git 仓库，主分支设为 main"
-        git init -b main | Out-Host
-        if ($LASTEXITCODE -ne 0) { Fail "git init 失败" }
-    }
-    git config core.hooksPath .ai/hooks
-    Write-Ok "钩子目录已绑定为 .ai/hooks"
-    $branch = (git rev-parse --abbrev-ref HEAD).Trim()
-    if ($branch -ne 'main') { Write-Warn2 "当前分支是 $branch，建议切换到 main" }
-}
-
-function Invoke-Status {
-    Assert-Repo
-    Write-Host ''
-    Write-Host '========== 全局进度矩阵 ==========' -ForegroundColor Cyan
-    $docs = Get-TaskDocs
-    if ($docs.Count -eq 0) {
-        Write-Host '  docs/tasks/ 下没有活跃任务。'
-    } else {
-        '{0,-8} {1,-18} {2,-10} {3}' -f '任务', '标题', '状态', '分支'
-        foreach ($doc in $docs) {
-            $fm = Read-Frontmatter $doc.FullName
-            '{0,-8} {1,-18} {2,-10} {3}' -f $fm['task_id'], $fm['title'], $fm['status'], $fm['branch']
+function Init-WorktreeEnv {
+    param([string]$WtPath)
+    # 1. 创建目录联接（Junction），零拷贝、免管理员权限复用依赖目录
+    foreach ($dir in $SharedDepDirs) {
+        $src = Join-Path $RepoRoot $dir
+        $dst = Join-Path $WtPath $dir
+        if ((Test-Path $src -PathType Container) -and (-not (Test-Path $dst))) {
+            cmd /c mklink /J "`"$dst`"" "`"$src`"" > $null 2>&1
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "  [ENV] 已零拷贝映射依赖目录: $dir" -ForegroundColor DarkCyan
+            }
         }
     }
-    $archived = Get-ArchivedIds
-    Write-Host ''
-    Write-Host "已归档任务: $($archived.Count) 个" -ForegroundColor DarkGray
-    Write-Host ''
+    # 2. 复制测试环境文件
+    foreach ($ef in $CopyEnvFiles) {
+        $src = Join-Path $RepoRoot $ef
+        $dst = Join-Path $WtPath $ef
+        if ((Test-Path $src -PathType Leaf) -and (-not (Test-Path $dst))) {
+            Copy-Item -Path $src -Destination $dst -Force
+            Write-Host "  [ENV] 已复制测试配置文件: $ef" -ForegroundColor DarkCyan
+        }
+    }
 }
 
-function Invoke-Dispatch {
-    Assert-Repo
-    Assert-MainBranch
+function Remove-WorktreeSafely {
+    param([string]$WtPath)
+    if (-not (Test-Path $WtPath)) { return }
+    # 关键安全动作：先用 rmdir 解除 Junction 映射，防止删除 Worktree 时误伤主仓库依赖
+    foreach ($dir in $SharedDepDirs) {
+        $dst = Join-Path $WtPath $dir
+        if (Test-Path $dst) {
+            $item = Get-Item $dst -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                cmd /c rmdir "`"$dst`"" > $null 2>&1
+            }
+        }
+    }
+    git worktree remove --force $WtPath
+}
 
-    $archivedIds = Get-ArchivedIds
-    $docs = Get-TaskDocs
-    $unlocked = 0
+function Get-ArchivedTaskIds {
+    $ids = New-Object System.Collections.Generic.HashSet[string]
+    if (Test-Path $ArchiveDir) {
+        Get-ChildItem -Path $ArchiveDir -Filter "T*.md" -Recurse | ForEach-Object {
+            if ($_.BaseName -match '^(T\d+)') { [void]$ids.Add($Matches[1].ToUpper()) }
+        }
+    }
+    if (Test-Path $TasksDir) {
+        Get-ChildItem -Path $TasksDir -Filter "T*.md" | ForEach-Object {
+            $d = Parse-TaskDoc -FilePath $_.FullName
+            if ($d.status -eq "ARCHIVED" -and $d.task_id) { [void]$ids.Add($d.task_id.ToUpper()) }
+        }
+    }
+    return $ids
+}
 
-    # 第一步：自动解锁依赖已全部归档的 WAITING 任务
-    foreach ($doc in $docs) {
-        $fm = Read-Frontmatter $doc.FullName
-        if ($fm['status'] -ne 'WAITING') { continue }
-        $config = Get-JsonBlock $doc.FullName 'TASK-CONFIG'
+function Unlock-DependentTasks {
+    if (-not (Test-Path $TasksDir)) { return @() }
+    $archived = Get-ArchivedTaskIds
+    $unlocked = @()
+
+    Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
+        $doc = Parse-TaskDoc -FilePath $_.FullName
+        if ($doc.status -ne "WAITING") { return }
+
         $deps = @()
-        if ($config -and $config.depends_on) { $deps = @($config.depends_on) }
-        if ($deps.Count -eq 0) {
-            Write-Warn2 "$($doc.BaseName) 是 WAITING 但 depends_on 为空，跳过"
-            continue
+        if ($doc.config -and $doc.config.depends_on) { $deps = @($doc.config.depends_on) }
+        $allMet = $true
+        foreach ($dep in $deps) {
+            if (-not $archived.Contains($dep.ToString().ToUpper())) {
+                $allMet = $false
+                break
+            }
         }
-        $unmet = @($deps | Where-Object { $archivedIds -notcontains $_ })
-        if ($unmet.Count -eq 0) {
-            Set-FrontmatterStatus $doc.FullName 'READY'
-            Write-Ok "$($doc.BaseName) 依赖已满足，解锁为 READY"
-            $unlocked++
+
+        if ($allMet) {
+            $raw = Get-Content $_.FullName -Raw -Encoding UTF8
+            $updated = $raw -replace '(?m)^status:\s*WAITING\b', 'status: READY'
+            Set-Content -Path $_.FullName -Value $updated -Encoding UTF8
+            $unlocked += $doc.task_id
+            Write-Host "  [UNLOCKED] $($doc.task_id) 前置依赖已全部归档，自动解锁为 READY！" -ForegroundColor Green
         }
     }
+    return $unlocked
+}
 
-    # 第二步：为 READY 任务创建 worktree 与 feat 分支
-    $repoName = Split-Path -Leaf $RepoRoot
-    $parent = Split-Path -Parent $RepoRoot
-    $docs = Get-TaskDocs
-    $dispatched = 0
-    foreach ($doc in $docs) {
-        $fm = Read-Frontmatter $doc.FullName
-        if ($fm['status'] -ne 'READY') { continue }
-        $branch = $fm['branch']
-        if (-not $branch) { Write-Warn2 "$($doc.BaseName) 缺少 branch，跳过"; continue }
-        $id = ($doc.BaseName -split '[-.]')[0]
-        $wtPath = Join-Path $parent "$repoName-wt-$id"
+function Update-ProjectMap {
+    param($Doc)
+    if (-not (Test-Path $MapFile)) {
+        $header = "# 项目现状地图 (PROJECT_MAP)`n> 每次任务合并归档时由脚本自动追加，主会话只需读此文件即可了解全项目模块与接口。`n`n| 归档日期 | 任务号 | 核心模块与交付文件 | 对外暴露接口 / 能力摘要 |`n| :--- | :--- | :--- | :--- |`n"
+        Set-Content -Path $MapFile -Value $header -Encoding UTF8
+    }
+    $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
+    $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { $Doc.title }
+    $row = "| $(Get-Date -Format 'yyyy-MM-dd') | ``$($Doc.task_id)`` | ``$files`` | $iface |"
+    Add-Content -Path $MapFile -Value $row -Encoding UTF8
+    Write-Host "  [MAP] 已自动更新项目现状地图: docs/PROJECT_MAP.md" -ForegroundColor DarkCyan
+}
 
-        if (Test-Path $wtPath) {
-            Write-Warn2 "$id 的 worktree 已存在: $wtPath，跳过"
-            continue
+switch ($Command) {
+    "help" {
+        Write-Host "`n用法: .\.ai\scripts\orchestrate.ps1 <命令> [任务编号]`n" -ForegroundColor Cyan
+        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话"
+        Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md"
+        Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 自动解锁下波"
+        Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支`n"
+    }
+
+    "dispatch" {
+        if (-not (Test-Path $TasksDir)) {
+            Write-Host "[ERROR] 任务目录不存在: $TasksDir" -ForegroundColor Red
+            exit 1
         }
-        $null = git show-ref --verify --quiet "refs/heads/$branch"
-        if ($LASTEXITCODE -eq 0) {
-            Write-Step "$id 使用已有分支 $branch 创建 worktree"
-            git worktree add $wtPath $branch | Out-Host
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+
+        $dispatched = @()
+        Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
+            $doc = Parse-TaskDoc -FilePath $_.FullName
+            if ($doc.status -ne "READY") { return }
+
+            $id     = $doc.task_id.ToUpper()
+            $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+            $branch = $doc.branch
+
+            if (-not (Test-Path $wtPath)) {
+                Write-Host "[DISPATCH] 创建并发沙盒 $id -> $wtPath ($branch)" -ForegroundColor Cyan
+                git worktree add -b $branch $wtPath main
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "[ERROR] 创建 Worktree 失败，请检查 main 分支或重名分支。" -ForegroundColor Red
+                    exit 1
+                }
+            } else {
+                Write-Host "[SKIP] 沙盒已存在: $wtPath" -ForegroundColor Yellow
+            }
+
+            Init-WorktreeEnv -WtPath $wtPath
+
+            $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md 和 docs/tasks/$($doc.file_name)，独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块并提交到当前分支。"
+            $dispatched += [PSCustomObject]@{ Id = $id; Title = $doc.title; WtPath = $wtPath; Prompt = $prompt }
+
+            if (-not [string]::IsNullOrWhiteSpace($HeadlessAgentCmd)) {
+                $logFile = Join-Path $LogsDir "$id.log"
+                $escapedPrompt = $prompt -replace '"', '\"'
+                $runCmd = $HeadlessAgentCmd.Replace("{PROMPT}", $escapedPrompt)
+                Write-Host "  [AUTO] 后台拉起无头子会话 (日志: .ai/logs/$id.log)..." -ForegroundColor Green
+                Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$wtPath'; $runCmd 2>&1 | Tee-Object -FilePath '$logFile'"
+            }
+        }
+
+        if ($dispatched.Count -eq 0) {
+            Write-Host "[INFO] 当前没有状态为 READY 的待派发任务。" -ForegroundColor Yellow
+            exit 0
+        }
+
+        Write-Host "`n==========================================================================" -ForegroundColor Green
+        Write-Host " 已就绪 $($dispatched.Count) 个并发 Worktree 沙盒（依赖环境已自动映射）" -ForegroundColor Green
+        Write-Host "==========================================================================" -ForegroundColor Green
+        foreach ($d in $dispatched) {
+            Write-Host "`n>>> [$($d.Id)] $($d.Title)" -ForegroundColor Cyan
+            Write-Host "    工作目录 : $($d.WtPath)"
+            Write-Host "    一键口令 : $($d.Prompt)" -ForegroundColor Yellow
+        }
+        Write-Host "`n提示：随时运行 '.\.ai\scripts\orchestrate.ps1 sync' 自动巡检进度与卡死告警。`n"
+    }
+
+    "sync" {
+        New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "docs") | Out-Null
+        $rows = @()
+        $readyMerge = @()
+        $readyDispatch = @()
+        $alerts = @()
+
+        Write-Host "`n正在跨 Worktree 自动巡检全局进度与客观探针...`n" -ForegroundColor Cyan
+        if (Test-Path $TasksDir) {
+            Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
+                $mainDoc = Parse-TaskDoc -FilePath $_.FullName
+                $id = $mainDoc.task_id.ToUpper()
+                $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+                $wtDocPath = Join-Path $wtPath "docs\tasks\$($_.Name)"
+
+                $liveDoc = if (Test-Path $wtDocPath) { Parse-TaskDoc -FilePath $wtDocPath } else { $mainDoc }
+                $status = $liveDoc.status
+                if ($liveDoc.handover -and $liveDoc.handover.status -and $liveDoc.handover.status -ne "PENDING") {
+                    $status = $liveDoc.handover.status
+                }
+
+                # 客观探针 1：分支相对 main 的提交次数
+                $commits = (git rev-list --count "main..$($liveDoc.branch)" 2>$null)
+                if ($LASTEXITCODE -ne 0) { $commits = "0" }
+
+                # 客观探针 2：日志卡死检测
+                $logFile = Join-Path $LogsDir "$id.log"
+                if ($status -eq "RUNNING" -and (Test-Path $logFile)) {
+                    $idleMins = ((Get-Date) - (Get-Item $logFile).LastWriteTime).TotalMinutes
+                    if ($idleMins -gt $StallMinutes) {
+                        $status = "STALLED"
+                        $alerts += "$id(日志已停滞 $([math]::Round($idleMins,0)) 分钟)"
+                    }
+                }
+
+                if ($status -eq "READY_FOR_MERGE") { $readyMerge += $id }
+                elseif ($status -eq "READY")       { $readyDispatch += $id }
+                elseif ($status -eq "BLOCKED")     { $alerts += "$id(已阻塞)" }
+
+                $note = "待启动"
+                if ($liveDoc.handover) {
+                    if ($liveDoc.handover.blockers) { $note = "阻塞: $($liveDoc.handover.blockers)" }
+                    elseif ($liveDoc.handover.next_action) { $note = $liveDoc.handover.next_action }
+                }
+
+                $rows += "| ``$id`` | $($liveDoc.title) | Wave$($liveDoc.wave) | **$status** | $commits | $note |"
+                Write-Host ("  [{0,-15}] {1} (Commits:{2}) -> {3}" -f $status, $id, $commits, $note)
+            }
+        }
+
+        if ($rows.Count -eq 0) {
+            $rows += "| - | 当前无活跃任务（均已归档） | - | **ALL_DONE** | - | 可运行全量回归测试并生成 docs/04_REVIEW.md |"
+        }
+
+        $nextCmd = "等待活跃子会话完成实现后再次执行 sync。"
+        if ($alerts.Count -gt 0) {
+            $nextCmd = "检测到异常任务 [$($alerts -join ', ')]，请主会话读取对应任务文档与 .ai/logs/ 介入排障。"
+        } elseif ($readyMerge.Count -gt 0) {
+            $nextCmd = "执行 '.\.ai\scripts\orchestrate.ps1 collect $($readyMerge[0])' 进行硬核验合并与归档。"
+        } elseif ($readyDispatch.Count -gt 0) {
+            $nextCmd = "有已解锁的待派发任务 [$($readyDispatch -join ', ')]，可执行 '.\.ai\scripts\orchestrate.ps1 dispatch' 并发启动。"
+        } elseif ((Test-Path $TasksDir) -and @(Get-ChildItem -Path $TasksDir -Filter "T*.md").Count -eq 0) {
+            $nextCmd = "所有任务已清空归档！请回到主会话运行回归测试并生成 docs/04_REVIEW.md 收尾。"
+        }
+
+        $autoBlock = @"
+<!-- AUTO-BOARD-START -->
+- **最后自动巡检时间**: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+- **主控下一步指令**: **$nextCmd**
+
+| Task ID | 任务名称 | 波次 | 实时状态 | 分支提交数 | 交接指令 / 阻塞详情 |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+$($rows -join "`n")
+<!-- AUTO-BOARD-END -->
+"@
+
+        # 局部锚点刷新，绝对保留用户在 STATE.md 顶部或底部写的备忘内容
+        if (Test-Path $StateFile) {
+            $existing = Get-Content $StateFile -Raw -Encoding UTF8
+            if ($existing -match '(?s)<!-- AUTO-BOARD-START -->.*?<!-- AUTO-BOARD-END -->') {
+                $updated = [regex]::Replace($existing, '(?s)<!-- AUTO-BOARD-START -->.*?<!-- AUTO-BOARD-END -->', { param($m) $autoBlock })
+                Set-Content -Path $StateFile -Value $updated -Encoding UTF8
+            } else {
+                Add-Content -Path $StateFile -Value "`n$autoBlock" -Encoding UTF8
+            }
         } else {
-            Write-Step "$id 新建分支 $branch 并创建 worktree"
-            git worktree add -b $branch $wtPath main | Out-Host
+            $initState = "# 项目全局状态总控台 (STATE)`n> 此区域外可自由记录你的全局备忘，sync 脚本仅局部更新下方自动看板。`n`n$autoBlock`n"
+            Set-Content -Path $StateFile -Value $initState -Encoding UTF8
         }
-        if ($LASTEXITCODE -ne 0) { Fail "$id 创建 worktree 失败" }
-        Write-Ok "$id 已派发到 $wtPath"
-        $dispatched++
+
+        Write-Host "`n[SYNC DONE] 已局部刷新 docs/STATE.md" -ForegroundColor Green
+        Write-Host "[NEXT] $nextCmd`n" -ForegroundColor Yellow
     }
 
-    Rebuild-StateMatrix
-    if ($unlocked -gt 0 -or $dispatched -gt 0) {
-        git add docs/tasks docs/STATE.md
-        git commit -m 'chore: 派发就绪任务并刷新进度矩阵' --allow-empty | Out-Host
-    }
-    Write-Ok "本轮解锁 $unlocked 个任务，派发 $dispatched 个任务"
-    Invoke-Status
-}
+    "collect" {
+        if ([string]::IsNullOrWhiteSpace($TargetTaskId)) {
+            Write-Host "[ERROR] 请指定任务编号，例如: collect T01" -ForegroundColor Red
+            exit 1
+        }
+        $id = $TargetTaskId.ToUpper()
 
-function Invoke-Collect {
-    param($id)
-    Assert-Repo
-    Assert-MainBranch
-    if (-not $id) { Fail "collect 需要任务编号，例如: orchestrate.ps1 collect T01" }
+        # 门禁 0：主仓库状态核验
+        if (((git rev-parse --abbrev-ref HEAD).Trim()) -ne "main") {
+            Write-Host "[BLOCKED] 主仓库不在 main 分支，请先 git checkout main。" -ForegroundColor Red
+            exit 1
+        }
+        if (-not [string]::IsNullOrWhiteSpace((git status --porcelain))) {
+            Write-Host "[BLOCKED] 主仓库 main 分支存在未提交改动，请先处理干净。" -ForegroundColor Red
+            exit 1
+        }
 
-    $doc = Get-TaskDocs | Where-Object { $_.BaseName -match "^$([regex]::Escape($id))([-.]|$)" } | Select-Object -First 1
-    if (-not $doc) { Fail "找不到任务 $id 的活跃任务卡" }
+        $mainTaskFile = Get-ChildItem -Path $TasksDir -Filter "$id*.md" | Select-Object -First 1
+        if (-not $mainTaskFile) {
+            Write-Host "[ERROR] 在 docs/tasks/ 中未找到任务 $id。" -ForegroundColor Red
+            exit 1
+        }
 
-    $fm = Read-Frontmatter $doc.FullName
-    if ($fm['status'] -ne 'READY_FOR_MERGE') {
-        Fail "任务 $id 状态为 $($fm['status'])，只有 READY_FOR_MERGE 才能合并"
-    }
+        $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+        $wtTaskFile = Join-Path $wtPath "docs\tasks\$($mainTaskFile.Name)"
+        if (-not (Test-Path $wtPath)) {
+            Write-Host "[ERROR] 未找到沙盒目录: $wtPath" -ForegroundColor Red
+            exit 1
+        }
 
-    $handover = Get-JsonBlock $doc.FullName 'HANDOVER'
-    if (-not $handover) { Fail "任务 $id 的 HANDOVER JSON 解析失败" }
-    if ($handover.mve_passed -ne $true) { Fail "任务 $id 的 mve_passed 不是 true" }
+        # 门禁 1：检查沙盒是否有漏提交的文件
+        $wtDirty = git -C $wtPath status --porcelain
+        if (-not [string]::IsNullOrWhiteSpace($wtDirty)) {
+            Write-Host "[BLOCKED] 沙盒 '$wtPath' 有未提交改动，拒绝合并以防丢代码：" -ForegroundColor Red
+            Write-Host $wtDirty
+            exit 1
+        }
 
-    $config = Get-JsonBlock $doc.FullName 'TASK-CONFIG'
-    if (-not $config) { Fail "任务 $id 的 TASK-CONFIG JSON 解析失败" }
-    $branch = $fm['branch']
-    if (-not $branch) { Fail "任务 $id 的 frontmatter 缺少 branch" }
+        $doc = Parse-TaskDoc -FilePath $wtTaskFile
+        $branch = $doc.branch
 
-    $null = git show-ref --verify --quiet "refs/heads/$branch"
-    if ($LASTEXITCODE -ne 0) { Fail "分支 $branch 不存在" }
+        # 门禁 2：核验 JSON 交接回执完整性
+        if (-not $doc.handover -or ($doc.handover.mve_passed -ne $true)) {
+            Write-Host "[BLOCKED] 任务 $id 的 HANDOVER JSON 缺失或 mve_passed 不为 true，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
 
-    # 白名单硬校验
-    $changed = @(git diff --name-only "main...$branch")
-    $allowed = @()
-    foreach ($w in $config.whitelist) { $allowed += $w }
-    $allowed += "docs/tasks/$($doc.Name)"
-    $violations = @($changed | Where-Object { $allowed -notcontains $_ })
-    if ($violations.Count -gt 0) {
-        Fail "任务 $id 越界修改以下文件: $($violations -join ', ')"
-    }
-    Write-Ok "白名单校验通过，共 $($changed.Count) 个文件变更"
+        # 门禁 3：物理文件白名单硬核查（防越界重构）
+        Write-Host "[1/6] 正在执行文件白名单物理核查..." -ForegroundColor Cyan
+        $allowed = New-Object System.Collections.Generic.HashSet[string]
+        [void]$allowed.Add(("docs/tasks/$($mainTaskFile.Name)").ToLower())
+        if ($doc.config -and $doc.config.whitelist) {
+            foreach ($w in $doc.config.whitelist) {
+                $norm = ($w.ToString() -replace '\\', '/').TrimStart('./').ToLower()
+                [void]$allowed.Add($norm)
+            }
+        }
+        $changedFiles = @(git diff --name-only "main...$branch") | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        $violations = @()
+        foreach ($cf in $changedFiles) {
+            $normCf = ($cf.Trim() -replace '\\', '/').ToLower()
+            if (-not $allowed.Contains($normCf)) { $violations += $cf }
+        }
+        if ($violations.Count -gt 0) {
+            Write-Host "[BLOCKED] 检测到越界修改白名单之外的文件，已物理拦截合并！" -ForegroundColor Red
+            $violations | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+            exit 1
+        }
+        Write-Host "  [PASS] 全部 $($changedFiles.Count) 个改动文件均在白名单内。" -ForegroundColor Green
 
-    $repoName = Split-Path -Leaf $RepoRoot
-    $wtPath = Join-Path (Split-Path -Parent $RepoRoot) "$repoName-wt-$id"
-    if (-not (Test-Path $wtPath)) { Fail "worktree 不存在: $wtPath" }
+        # 门禁 4：反幻觉实测 —— 脚本亲自在沙盒重跑 verify_cmd
+        if ($doc.config -and (-not [string]::IsNullOrWhiteSpace($doc.config.verify_cmd))) {
+            Write-Host "[2/6] 正在沙盒内重跑验收命令以防 AI 幻觉: $($doc.config.verify_cmd)" -ForegroundColor Cyan
+            Push-Location $wtPath
+            try {
+                cmd /c $doc.config.verify_cmd
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "[BLOCKED] 验收命令实测失败（退出码 $LASTEXITCODE），已拦截合并！请退回子会话修复。" -ForegroundColor Red
+                    exit 1
+                }
+            } finally {
+                Pop-Location
+            }
+            Write-Host "  [PASS] 验收命令实测 100% 通过！" -ForegroundColor Green
+        }
 
-    # 重跑校验命令
-    $cmd = [string]$config.verify_cmd
-    Write-Step "在 worktree 重跑校验命令: $cmd"
-    Push-Location $wtPath
-    try {
-        $global:LASTEXITCODE = 0
-        Invoke-Expression -Command $cmd
-        if ($LASTEXITCODE -ne 0) { Fail "verify_cmd 失败，退出码 $LASTEXITCODE" }
-    } finally {
-        Pop-Location
-    }
-    Write-Ok "verify_cmd 校验通过"
+        # 步骤 5：Squash Merge 回 main + 二次集成冒烟预检
+        Write-Host "[3/6] 正在将 '$branch' Squash Merge 回 main..." -ForegroundColor Cyan
+        git merge --squash $branch
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[CONFLICT] 自动合并发生冲突！请手动解决冲突，或执行 git reset --hard HEAD 回退。" -ForegroundColor Red
+            exit 1
+        }
 
-    # 合并到 main
-    Write-Step "合并 $branch 到 main"
-    git merge --no-ff $branch -m "merge($id): 硬校验通过后合并" | Out-Host
-    if ($LASTEXITCODE -ne 0) { Fail "合并失败，请人工处理冲突" }
+        if (-not [string]::IsNullOrWhiteSpace($SmokeTestCmd)) {
+            Write-Host "[4/6] 正在 main 上执行集成冒烟防漂移检测: $SmokeTestCmd" -ForegroundColor Cyan
+            cmd /c $SmokeTestCmd
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "[SMOKE FAILED] 合并后主干冒烟失败！已中止提交，保留冲突现场供排查（若需撤回请运行 git reset --hard HEAD）。" -ForegroundColor Red
+                exit 1
+            }
+            Write-Host "  [PASS] 主干集成冒烟通过！" -ForegroundColor Green
+        }
 
-    # 归档任务卡
-    $ym = Get-Date -Format 'yyyy-MM'
-    $archiveDir = Join-Path $ArchiveRoot $ym
-    New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
-    $srcRel = "docs/tasks/$($doc.Name)"
-    $dstRel = "docs/archive/$ym/$($doc.Name)"
-    git mv $srcRel $dstRel | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "任务卡归档失败" }
-    Write-Ok "任务卡已归档到 docs/archive/$ym/"
+        # 步骤 6：移动式归档 + 自动更新 PROJECT_MAP + 自动解锁下一波次任务
+        Write-Host "[5/6] 正在移动归档任务文档、更新 PROJECT_MAP 并解锁后续波次..." -ForegroundColor Cyan
+        $mergedTaskFile = Join-Path $TasksDir $mainTaskFile.Name
+        if (Test-Path $mergedTaskFile) {
+            $rawMerged = Get-Content $mergedTaskFile -Raw -Encoding UTF8
+            $archivedRaw = $rawMerged -replace '(?m)^status:\s*[A-Z_]+', 'status: ARCHIVED'
+            $monthDir = Join-Path $ArchiveDir (Get-Date -Format "yyyy-MM")
+            New-Item -ItemType Directory -Force -Path $monthDir | Out-Null
+            Set-Content -Path (Join-Path $monthDir $mainTaskFile.Name) -Value $archivedRaw -Encoding UTF8
+            Remove-Item -Path $mergedTaskFile -Force
+        }
 
-    # 刷新状态矩阵并提交
-    Rebuild-StateMatrix
-    git add docs/STATE.md
-    git commit -m "chore($id): 归档任务卡并刷新进度矩阵" | Out-Host
+        Update-ProjectMap -Doc $doc
+        $unlocked = Unlock-DependentTasks
 
-    # 清理 worktree 与分支
-    git worktree remove $wtPath --force
-    git branch -d $branch | Out-Null
-    Write-Ok "worktree 与分支 $branch 已清理"
+        git add docs/
+        $env:AI_SQUASH_MERGE = "1"
+        try {
+            git commit -m "feat($id): $($doc.title) [门禁通过并已归档]"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "[ERROR] 提交被 pre-commit 拦截，请检查输出。" -ForegroundColor Red
+                exit 1
+            }
+        } finally {
+            Remove-Item Env:\AI_SQUASH_MERGE -ErrorAction SilentlyContinue
+        }
 
-    # 解锁下游依赖任务
-    $archivedIds = Get-ArchivedIds
-    $unlocked = 0
-    foreach ($candidate in (Get-TaskDocs)) {
-        $cfm = Read-Frontmatter $candidate.FullName
-        if ($cfm['status'] -ne 'WAITING') { continue }
-        $cconfig = Get-JsonBlock $candidate.FullName 'TASK-CONFIG'
-        $deps = @()
-        if ($cconfig -and $cconfig.depends_on) { $deps = @($cconfig.depends_on) }
-        if ($deps.Count -gt 0 -and @($deps | Where-Object { $archivedIds -notcontains $_ }).Count -eq 0) {
-            Set-FrontmatterStatus $candidate.FullName 'READY'
-            Write-Ok "$($candidate.BaseName) 依赖已满足，自动解锁为 READY"
-            $unlocked++
+        Write-Host "[6/6] 正在安全卸载依赖联接并清理沙盒与临时分支..." -ForegroundColor Cyan
+        Remove-WorktreeSafely -WtPath $wtPath
+        git branch -D $branch
+
+        & $PSCommandPath sync
+        Write-Host "[DONE] 任务 $id 全流程闭环交付完成！" -ForegroundColor Green
+        if ($unlocked.Count -gt 0) {
+            Write-Host "[AUTO-UNLOCK] 已自动解锁下一波次任务: $($unlocked -join ', ')，可直接运行 dispatch 继续！`n" -ForegroundColor Yellow
         }
     }
-    if ($unlocked -gt 0) {
-        git add docs/tasks
-        git commit -m "chore($id): 自动解锁下游任务" | Out-Host
+
+    "drop" {
+        if ([string]::IsNullOrWhiteSpace($TargetTaskId)) {
+            Write-Host "[ERROR] 请指定任务编号，例如: drop T01" -ForegroundColor Red
+            exit 1
+        }
+        $id = $TargetTaskId.ToUpper()
+        $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+        $confirm = Read-Host "确认彻底销毁任务 $id 的 Worktree 沙盒与临时分支？未合并改动将丢失 (y/N)"
+        if ($confirm -ne "y" -and $confirm -ne "Y") { exit 0 }
+
+        Remove-WorktreeSafely -WtPath $wtPath
+        $branches = @(git branch --list "feat/$id" "feat/$id-*") | ForEach-Object { $_.Trim().TrimStart('*').Trim() } | Where-Object { $_ -ne "" }
+        foreach ($b in $branches) { git branch -D $b }
+        Write-Host "[DONE] 任务 $id 沙盒与分支已安全清理。`n" -ForegroundColor Green
     }
-
-    Write-Ok "任务 $id 完成合并与归档"
-    Invoke-Status
-}
-
-# ---------------------------------------------------------------- 入口
-switch ($Action) {
-    'init'    { Initialize-Repo }
-    'status'  { Invoke-Status }
-    'dispatch' { Invoke-Dispatch }
-    'collect' { Invoke-Collect $TaskId }
-    default   { Fail "未知动作: $Action" }
 }
