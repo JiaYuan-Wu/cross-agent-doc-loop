@@ -412,7 +412,8 @@ $($rows -join "`n")
         [void]$allowed.Add(("docs/tasks/$($mainTaskFile.Name)").ToLower())
         if ($doc.config -and $doc.config.whitelist) {
             foreach ($w in $doc.config.whitelist) {
-                $norm = ($w.ToString() -replace '\\', '/').TrimStart('./').ToLower()
+                $norm = ($w.ToString() -replace '\\', '/') -replace '^\./', ''
+                $norm = $norm.ToLower()
                 [void]$allowed.Add($norm)
             }
         }
@@ -478,6 +479,18 @@ $($rows -join "`n")
         Update-ProjectMap -Doc $doc
         $unlocked = Unlock-DependentTasks
 
+        # 将任务白名单写入被 gitignore 的临时文件，供 pre-commit 钩子精确放行
+        # 钩子仅在 AI_SQUASH_MERGE=1 且本文件存在时放行，且只放行文件内列出的路径
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+        $allowlistFile = Join-Path $LogsDir ".squash_allowlist"
+        $allowLines = @("docs/tasks/$($mainTaskFile.Name)")
+        if ($doc.config -and $doc.config.whitelist) {
+            foreach ($w in $doc.config.whitelist) {
+                $allowLines += (($w.ToString() -replace '\\', '/') -replace '^\./', '')
+            }
+        }
+        [IO.File]::WriteAllLines($allowlistFile, $allowLines, (New-Object Text.UTF8Encoding($false)))
+
         git add docs/
         $env:AI_SQUASH_MERGE = "1"
         try {
@@ -488,6 +501,7 @@ $($rows -join "`n")
             }
         } finally {
             Remove-Item Env:\AI_SQUASH_MERGE -ErrorAction SilentlyContinue
+            Remove-Item $allowlistFile -ErrorAction SilentlyContinue
         }
 
         Write-Host "[6/6] 正在安全卸载依赖联接并清理沙盒与临时分支..." -ForegroundColor Cyan
