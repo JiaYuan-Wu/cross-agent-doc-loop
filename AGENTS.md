@@ -200,4 +200,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - `collect` 在门禁 3 前校验沙盒当前分支与任务卡 `branch` 一致，并检查 `git diff` 退出码，避免差异核验失败仍继续归档。
 - `collect` 查找任务单使用精确匹配 `^Txx(-|$)`，防止 `T1` 误匹配 `T10`。
 - `dispatch` 先校验主仓库处于 `main`，遍历 READY 任务时校验 `task_id` 与 `branch` 非空，残缺任务卡跳过并告警。
-- 写入 `PROJECT_MAP.md` 与 `STATE.md` 表格前统一转义竖线、压平换行，避免 `Any | None` 这类内容撑坏表格列数。
+- 写入 `PROJECT_MAP.md` 与 `STATE.md` 表格前统一转义竖线、压平换行，避免 `Any | None` 这类内容撑坏表格列数。竖线只加一个反斜杠，写成两个反斜杠会让 Markdown 先转义反斜杠本身，分列符依然生效。
+- `collect` 的信任边界：`branch`、`whitelist`、`verify_cmd`、`title` 一律取自 `main` 上冻结的任务卡，沙盒任务卡只允许提供 `HANDOVER` 交接回执。子会话修改沙盒任务卡无法扩宽白名单或清空验收命令。
+- 门禁 3 的差异命令使用 `git -c core.quotepath=false diff --name-only --no-renames`，中文与含空格路径输出原始字符，重命名拆成删除与新增两条记录，与 pre-commit 的 `--no-renames -z` 保持同一套路径标准。

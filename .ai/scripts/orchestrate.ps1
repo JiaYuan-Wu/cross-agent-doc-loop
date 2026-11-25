@@ -77,7 +77,7 @@ function Format-MarkdownCell {
     param([string]$Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { return "" }
     $safe = $Text -replace '[\r\n]+', ' '
-    $safe = $safe -replace '\|', '\\|'
+    $safe = $safe -replace '\|', '\|'
     return $safe
 }
 
@@ -459,7 +459,12 @@ $($rows -join "`n")
             exit 1
         }
 
-        $doc = Parse-TaskDoc -FilePath $wtTaskFile
+        # 信任边界：branch、whitelist、verify_cmd、title 一律以 main 上冻结的任务卡为准。
+        # 沙盒任务卡由子会话持有写权限，只允许提供 handover 交接回执，防止配置被篡改绕过门禁。
+        $mainDoc = Parse-TaskDoc -FilePath $mainTaskFile.FullName
+        $wtDoc   = Parse-TaskDoc -FilePath $wtTaskFile
+        $doc = $mainDoc
+        $doc.handover = $wtDoc.handover
         $branch = $doc.branch
 
         # 门禁 2：核验 JSON 交接回执完整性
@@ -488,7 +493,7 @@ $($rows -join "`n")
                 [void]$allowed.Add($norm)
             }
         }
-        $diffOut = @(git diff --name-only "main...$branch")
+        $diffOut = @(git -c core.quotepath=false diff --name-only --no-renames "main...$branch")
         if ($LASTEXITCODE -ne 0) {
             Write-Host "[BLOCKED] 核验分支差异失败（git diff 退出码 $LASTEXITCODE），拒绝合并！" -ForegroundColor Red
             exit 1
