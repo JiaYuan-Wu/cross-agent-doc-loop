@@ -19,10 +19,12 @@
 ### 角色 A：主会话（Master Orchestrator · 永远驻留 `main` 分支）
 
 #### 1. 唤醒与全局感知（每次对话第一步）
-- 先运行 `.\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板，再读取 `docs/STATE.md` 的 `AUTO-BOARD` 区块和 `docs/PROJECT_MAP.md`。`sync` 会穿透各 Worktree 读取实时状态、统计分支提交数、检测日志停滞，并把结果写入 `STATE.md`，主控无需翻阅历史归档或子会话聊天记录。
-- 若看板显示有任务处于 `READY_FOR_MERGE`：指导用户运行 `.\.ai\scripts\orchestrate.ps1 collect <Txx>` 完成硬校验合并与自动解锁。
-- 若有任务处于 `BLOCKED` 或 `STALLED`：读取对应 Worktree 下的任务文档与 `.ai/logs/<Txx>.log` 定位卡点并给出修正方案。需要彻底重建失败沙盒时，运行 `.\.ai\scripts\orchestrate.ps1 drop <Txx>` 安全卸载目录映射并销毁分支。
-- 若存在新解锁为 `READY` 的任务：直接提示用户运行 `.\.ai\scripts\orchestrate.ps1 dispatch` 派发下一波次。
+- 先运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板，再读取 `docs/STATE.md` 的 `AUTO-BOARD` 区块和 `docs/PROJECT_MAP.md`。`sync` 会穿透各 Worktree 读取实时状态、统计分支提交数、检测日志停滞，并把结果写入 `STATE.md`，主控无需翻阅历史归档或子会话聊天记录。
+- 若看板显示有任务处于 `READY_FOR_MERGE`：指导用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect <Txx>` 完成硬校验合并与自动解锁。
+- 若有任务处于 `BLOCKED` 或 `STALLED`：读取对应 Worktree 下的任务文档与 `.ai/logs/<Txx>.log` 定位卡点并给出修正方案。需要彻底重建失败沙盒时，运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop <Txx>` 安全卸载目录映射并销毁分支。
+- 若存在新解锁为 `READY` 的任务：直接提示用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` 派发下一波次。
+
+> 注意：`docs/STATE.md` 已加入 `.gitignore`，属于本地实时看板，不纳入 Git 版本控制。这样 `sync` 刷新看板后不会让主仓库变成「有未提交改动」状态，避免 `collect` 门禁 1 自我拦截。
 
 #### 2. 新需求启动流（M / L 级任务；2 文件以内小 Bug 可跳过文档直接切 `fix/` 分支）
 1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：分轮次提出 3～4 个带 `[A 推荐默认 / B 备选 / C 自定义]` 选项的尖锐问题，逼问输入输出、异常兜底、明确不做（Out of Scope）与整体最小期望（MVE）。用户确认后写入 `docs/01_INTENT.md`。
@@ -42,8 +44,9 @@
 3. **测试驱动实现**：严格按 `whitelist`、交付形式与测试案例（`TC-01`~`TC-03`）编写代码与单测，循环运行 `verify_cmd` 直到 100% 通过。
 4. **MVE 实测验证**：亲自运行 1 分钟可感演示命令，获取真实输出。
 5. **写入严格 JSON 交接回执**：
-   - 将文档顶部 `status` 改为 `READY_FOR_MERGE`（或 `BLOCKED`）。
-   - 严格按格式填写 `<!-- HANDOVER-START -->` 内的 **JSON 代码块**（不得破坏 JSON 语法，脚本将直接反序列化读取）。
+   - 将文档顶部 YAML 的 `status` 改为 `READY_FOR_MERGE`（或 `BLOCKED`）。
+   - 同步修改 `<!-- HANDOVER-START -->` 内 JSON 的两个字段：`"status"` 改为 `"READY_FOR_MERGE"`（或 `"BLOCKED"`），`"mve_passed"` 改为 `true`。仅改 YAML 不改 JSON 会被 `collect` 门禁 3 直接拦截，因为脚本读取的交接状态来自 JSON。
+   - 严格按格式填写 JSON 代码块，不得破坏语法（脚本将直接反序列化读取），并如实填写 `delivered_files`、`public_interface`、`mve_evidence`。
    - 在当前分支执行 `git add . && git commit -m "feat(Txx): 完成实现与交接回执"`，结束任务。
 
 ---
@@ -60,7 +63,9 @@
 
 ## 四、 标准任务单模板（`docs/tasks/Txx-<slug>.md` 严禁擅自删改标记）
 
-```markdown
+外层围栏使用 4 个反引号，内部两个 JSON 块保持 3 个反引号，避免 Markdown 解析器提前截断。
+
+````markdown
 ---
 task_id: T01
 title: <任务简明标题>
@@ -115,7 +120,7 @@ branch: feat/T01-slug
 }
 ```
 <!-- HANDOVER-END -->
-```
+````
 
 ---
 
@@ -137,7 +142,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 在终端打印五个命令的简明用法 | 无 |
-| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，在父目录创建 `../<repo>-wt-<Txx>` 沙盒与 `feat/Txx-*` 分支，映射共享依赖目录并复制测试环境文件，然后打印每个沙盒的一键口令 | 主仓库根目录，任务卡已写好 `branch` 字段 |
+| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，在父目录创建 `../<repo>-wt-<Txx>` 沙盒与 `feat/Txx-*` 分支，映射共享依赖目录并复制测试环境文件，然后打印每个沙盒的一键口令 | 主仓库根目录，任务卡已写好 `branch` 字段，且 `docs/02_SPEC.md` 与 `docs/tasks/Txx-*.md` 已提交到 `main` 分支，否则新切出的 Worktree 看不到这些文档 |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取任务文档实时状态，统计分支提交数，检测日志停滞，把结果局部刷新到 `docs/STATE.md` 的 `AUTO-BOARD` 区块并给出下一步指令 | 无，任何时刻可运行 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 对 `READY_FOR_MERGE` 任务执行六道门禁，通过后 squash 合并回 `main`、移动归档任务卡、追加 `PROJECT_MAP.md`、自动解锁下游任务、清理沙盒与分支并重跑 `sync` | 主仓库在 `main` 分支且工作区干净，沙盒无未提交改动 |
 | `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 交互确认后安全销毁指定任务的沙盒与临时分支，先解除 Junction 映射防止误伤主仓库依赖，用于失败任务彻底重建 | 无，执行后会要求输入 `y` 确认 |
@@ -151,7 +156,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 3. 交接回执完整性：`HANDOVER` JSON 缺失或 `mve_passed` 不为 `true` 则拒绝合并。
 4. 文件白名单物理核查：逐条比对 `git diff --name-only main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截。
 5. 验收命令实测：脚本亲自在沙盒内重跑 `verify_cmd`，退出码非 0 则拦截，防止编造测试输出。
-6. 主干集成冒烟：若配置了 `$SmokeTestCmd`，合并前在 `main` 上执行一次全量回归，失败则中止提交并保留现场。
+6. 主干集成冒烟：若配置了 `$SmokeTestCmd`，在 Squash 合并后、Commit 提交前，于 `main` 工作区执行一次全量回归，验证的是合并后的集成代码，失败则中止提交并保留现场。在合并前跑测的是旧代码，起不到防漂移作用。
 
 合并方式为 `git merge --squash`，提交信息为 `feat(<Txx>): <标题> [门禁通过并已归档]`。
 
@@ -163,7 +168,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | --- | --- | --- |
 | `$SharedDepDirs` | `@("node_modules", ".venv", "venv")` | 派发时通过 Windows Junction 零拷贝映射到沙盒的依赖目录 |
 | `$CopyEnvFiles` | `@(".env.test", ".env.example")` | 派发时复制到沙盒的测试环境文件，严禁把 `.env` 生产密钥加入 |
-| `$SmokeTestCmd` | `""` | 合并前主干冒烟命令，留空表示跳过 |
+| `$SmokeTestCmd` | `""` | Squash 合并后、Commit 提交前的主干冒烟命令，验证合并后的集成代码，留空表示跳过 |
 | `$HeadlessAgentCmd` | `""` | 无头子会话命令模板，留空表示只建沙盒并打印一键口令，模板中用 `{PROMPT}` 占位 |
 | `$StallMinutes` | `10` | `RUNNING` 任务的日志超过该分钟数无更新则标记 `STALLED` |
 
