@@ -149,10 +149,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 在终端打印五个命令的简明用法 | 无 |
-| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，在父目录创建 `../<repo>-wt-<Txx>` 沙盒与 `feat/Txx-*` 分支，映射共享依赖目录并复制测试环境文件，然后打印每个沙盒的一键口令 | 主仓库根目录，任务卡已写好 `branch` 字段，且 `docs/02_SPEC.md` 与 `docs/tasks/Txx-*.md` 已提交到 `main` 分支，否则新切出的 Worktree 看不到这些文档 |
+| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，在父目录创建 `../<repo>-wt-<Txx>` 沙盒与 `feat/Txx-*` 分支，映射共享依赖目录并复制测试环境文件，然后打印每个沙盒的一键口令 | 主仓库根目录，任务卡已写好 `branch` 字段，且 `docs/02_SPEC.md` 与 `docs/tasks/Txx-*.md` 已提交到 `main` 分支，否则新切出的 Worktree 看不到这些文档。脚本会硬性检查 `docs/` 无未提交改动，脏状态直接拦截 |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取任务文档实时状态，统计分支提交数，检测日志停滞，把结果局部刷新到 `docs/STATE.md` 的 `AUTO-BOARD` 区块并给出下一步指令 | 无，任何时刻可运行 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 对 `READY_FOR_MERGE` 任务执行六道门禁，通过后 squash 合并回 `main`、移动归档任务卡、追加 `PROJECT_MAP.md`、自动解锁下游任务、清理沙盒与分支并重跑 `sync` | 主仓库在 `main` 分支且工作区干净，沙盒无未提交改动 |
-| `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 交互确认后安全销毁指定任务的沙盒与临时分支，先解除 Junction 映射防止误伤主仓库依赖，用于失败任务彻底重建 | 无，执行后会要求输入 `y` 确认 |
+| `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 交互确认后安全销毁指定任务的沙盒与临时分支，先解除 Junction 映射防止误伤主仓库依赖，清理完成后自动运行 `sync` 刷新看板，用于失败任务彻底重建 | 无，执行后会要求输入 `y` 确认 |
 
 ### 3. `collect` 的六道门禁
 
@@ -160,7 +160,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 1. 主仓库状态核验（源码注释「门禁 0」）：必须在 `main` 分支且 `git status --porcelain` 为空。
 2. 沙盒漏提交检查（源码注释「门禁 1」）：沙盒有未提交改动则拒绝合并，防止丢代码。
-3. 交接回执完整性（源码注释「门禁 2」）：`HANDOVER` JSON 缺失或 `mve_passed` 不为 `true` 则拒绝合并。
+3. 交接回执完整性（源码注释「门禁 2」）：`HANDOVER` JSON 缺失、`status` 不为 `READY_FOR_MERGE` 或 `mve_passed` 不为 `true` 则拒绝合并，同时要求任务卡 `branch` 字段非空。
 4. 文件白名单物理核查（源码注释「门禁 3」，终端输出 `[1/6]`）：逐条比对 `git diff --name-only main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截。
 5. 验收命令实测（源码注释「门禁 4」，终端输出 `[2/6]`）：脚本亲自在沙盒内重跑 `verify_cmd`，退出码非 0 则拦截，防止编造测试输出。
 6. 主干集成冒烟（终端输出 `[4/6]`）：若配置了 `$SmokeTestCmd`，在 Squash 合并后、Commit 提交前，于 `main` 工作区执行一次全量回归，验证的是合并后的集成代码，失败则中止提交并保留现场。在合并前跑测的是旧代码，起不到防漂移作用。
@@ -168,6 +168,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 合并方式为 `git merge --squash`，提交信息为 `feat(<Txx>): <标题> [门禁通过并已归档]`。
 
 **提交与 pre-commit 钩子的协作机制（关键）**：`git merge --squash` 会把业务代码暂存到 `main` 的暂存区，而防直推钩子默认禁止在 `main` 提交任何业务代码。脚本在 Commit 前设置 `AI_SQUASH_MERGE=1`，并把本任务的白名单写入 `.ai/logs/.squash_allowlist`（该目录已被 `.gitignore` 忽略）。钩子必须同时看到这个环境变量和白名单文件，才逐个核对暂存文件并只放行白名单内的业务代码。缺少任一条件，或暂存文件超出白名单，一律拦截。因此严禁手工创建该白名单文件来绕过红线，门禁 4 的白名单核查才是唯一授权来源。
+
+白名单文件由脚本以纯 LF 换行写入，钩子读取时剥离历史 CRLF 残留，并按大小写敏感做整行精确匹配，既消除 Windows 换行差异导致的误拦截，也不放宽白名单边界。钩子在所有分支统一拦截 `.env`、`*.key`、`*.pem` 等密钥文件；在 `main` 上用 NUL 分隔读取暂存路径，含空格、中文或特殊字符的路径不会拆词，删除已跟踪业务代码同样会被拦截。
 
 ### 4. 引擎顶部可调配置
 
@@ -188,3 +190,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `orchestrate.ps1 init` | 无需替代，初始化只做一次 | 首次手工执行 `git init -b main` 与 `git config core.hooksPath .ai/hooks`，之后不再需要 |
 | `orchestrate.ps1 status` | `orchestrate.ps1 sync` | `sync` 除打印状态外还会刷新 `STATE.md` 看板并检测卡死 |
 | `STATE.md` 的 `MATRIX-START` 区块 | `STATE.md` 的 `AUTO-BOARD` 区块 | 旧矩阵标记已失效，`sync` 只刷新 `AUTO-BOARD`，区块外内容主控可自由记录 |
+
+### 6. 跨迭代与健壮性约定
+
+- 归档区收集到的历史任务号会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除。下一轮复用 `T01` 时，上一轮归档的 `T01` 不会提前解锁本轮依赖它的 `WAITING` 任务。
+- `sync` 统计分支提交数前先用 `git show-ref` 判断分支存在，缺失分支直接记 0。可能写 stderr 的外部命令统一临时降级处理，避免 Windows PowerShell 5.1 的 `Stop` 模式误炸停。
+- `help`、`dispatch` 提示以及 `sync` 写入 `STATE.md` 的下一步指令统一使用可直接复制的完整命令前缀，不再输出简写命令。

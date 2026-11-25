@@ -2,10 +2,10 @@
 .SYNOPSIS
     V3 最终版：文档状态总线 + 多 Worktree 并发调度 + 硬门禁校验 + 自动解锁归档引擎
 .EXAMPLE
-    .\.ai\scripts\orchestrate.ps1 dispatch          # 批量建并发 Worktree + 自动映射依赖目录 + 生成/拉起子会话
-    .\.ai\scripts\orchestrate.ps1 sync              # 穿透扫描各沙盒进度/提交数/卡死日志，局部刷新 docs/STATE.md
-    .\.ai\scripts\orchestrate.ps1 collect T01       # 白名单硬核查 -> 重跑验收命令 -> 合并 -> 冒烟 -> 移入归档 -> 写地图 -> 自动解锁下波
-    .\.ai\scripts\orchestrate.ps1 drop T01          # 安全解除依赖联接并销毁失败沙盒与分支
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01
 #>
 
 param(
@@ -18,6 +18,19 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+# PowerShell 5.1 中，外部命令写 stderr 即使 2>$null 也会在 Stop 模式下升级为终止异常。
+# 所有可能写 stderr 的外部命令统一走此函数，临时降级为 Continue，避免误炸停。
+function Invoke-QuietNative {
+    param([scriptblock]$ScriptBlock)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        return & $ScriptBlock 2>$null
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
 
 # ======================== 用户项目个性化配置区 ========================
 # 1. Worktree 启动时自动通过 Windows 目录联接秒复用的依赖目录（免重复 install）
@@ -38,7 +51,7 @@ $HeadlessAgentCmd = ""
 $StallMinutes = 10
 # ======================================================================
 
-$RepoRoot = (git rev-parse --show-toplevel 2>$null)
+$RepoRoot = (Invoke-QuietNative { git rev-parse --show-toplevel })
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($RepoRoot)) {
     Write-Host "[ERROR] 当前目录不在 Git 仓库内。" -ForegroundColor Red
     exit 1
@@ -56,6 +69,8 @@ $ArchiveDir = Join-Path $RepoRoot "docs\archive"
 $StateFile  = Join-Path $RepoRoot "docs\STATE.md"
 $MapFile    = Join-Path $RepoRoot "docs\PROJECT_MAP.md"
 $LogsDir    = Join-Path $RepoRoot ".ai\logs"
+# 所有终端提示与 STATE.md 下一步指令统一使用可直接复制的完整命令
+$RunPrefix  = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$RepoRoot\.ai\scripts\orchestrate.ps1`""
 
 function Extract-JsonSection {
     param([string]$Content, [string]$StartTag, [string]$EndTag)
@@ -107,7 +122,7 @@ function Init-WorktreeEnv {
         $src = Join-Path $RepoRoot $dir
         $dst = Join-Path $WtPath $dir
         if ((Test-Path $src -PathType Container) -and (-not (Test-Path $dst))) {
-            cmd /c mklink /J "`"$dst`"" "`"$src`"" > $null 2>&1
+            Invoke-QuietNative { cmd /c mklink /J "`"$dst`"" "`"$src`"" } | Out-Null
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "  [ENV] 已零拷贝映射依赖目录: $dir" -ForegroundColor DarkCyan
             }
@@ -133,7 +148,7 @@ function Remove-WorktreeSafely {
         if (Test-Path $dst) {
             $item = Get-Item $dst -Force
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                cmd /c rmdir "`"$dst`"" > $null 2>&1
+                Invoke-QuietNative { cmd /c rmdir "`"$dst`"" } | Out-Null
             }
         }
     }
@@ -153,12 +168,20 @@ function Get-ArchivedTaskIds {
             if ($d.status -eq "ARCHIVED" -and $d.task_id) { [void]$ids.Add($d.task_id.ToUpper()) }
         }
     }
+    # 跨迭代复用 Txx 编号时，归档区旧任务号不得误判本轮同号任务已完成
+    if (Test-Path $TasksDir) {
+        Get-ChildItem -Path $TasksDir -Filter "T*.md" | ForEach-Object {
+            $d = Parse-TaskDoc -FilePath $_.FullName
+            if ($d.task_id -and $d.status -ne "ARCHIVED") { [void]$ids.Remove($d.task_id.ToUpper()) }
+        }
+    }
     return $ids
 }
 
 function Unlock-DependentTasks {
     if (-not (Test-Path $TasksDir)) { return @() }
-    $archived = Get-ArchivedTaskIds
+    # PowerShell 会把集合返回值按管道枚举，单元素会退化为字符串，必须显式收成数组
+    $archived = @(Get-ArchivedTaskIds)
     $unlocked = @()
 
     Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
@@ -201,7 +224,7 @@ function Update-ProjectMap {
 
 switch ($Command) {
     "help" {
-        Write-Host "`n用法: .\.ai\scripts\orchestrate.ps1 <命令> [任务编号]`n" -ForegroundColor Cyan
+        Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
         Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话"
         Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md"
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 自动解锁下波"
@@ -209,6 +232,13 @@ switch ($Command) {
     }
 
     "dispatch" {
+        # 新 Worktree 从 main 切出，未提交的 02_SPEC.md 与任务卡必须先落地
+        $dirtyDocs = (git status --porcelain -- docs/)
+        if (-not [string]::IsNullOrWhiteSpace($dirtyDocs)) {
+            Write-Host "[BLOCKED] docs/ 存在未提交改动，请先提交 02_SPEC.md 与任务卡再派发：" -ForegroundColor Red
+            Write-Host $dirtyDocs
+            exit 1
+        }
         if (-not (Test-Path $TasksDir)) {
             Write-Host "[ERROR] 任务目录不存在: $TasksDir" -ForegroundColor Red
             exit 1
@@ -262,7 +292,7 @@ switch ($Command) {
             Write-Host "    工作目录 : $($d.WtPath)"
             Write-Host "    一键口令 : $($d.Prompt)" -ForegroundColor Yellow
         }
-        Write-Host "`n提示：随时运行 '.\.ai\scripts\orchestrate.ps1 sync' 自动巡检进度与卡死告警。`n"
+        Write-Host "`n提示：随时运行 '$RunPrefix sync' 自动巡检进度与卡死告警。`n"
     }
 
     "sync" {
@@ -286,9 +316,17 @@ switch ($Command) {
                     $status = $liveDoc.handover.status
                 }
 
-                # 客观探针 1：分支相对 main 的提交次数
-                $commits = (git rev-list --count "main..$($liveDoc.branch)" 2>$null)
-                if ($LASTEXITCODE -ne 0) { $commits = "0" }
+                # 客观探针 1：分支相对 main 的提交次数（分支不存在直接记 0，避免 stderr 在 Stop 模式炸停）
+                $commits = "0"
+                if (-not [string]::IsNullOrWhiteSpace($liveDoc.branch)) {
+                    Invoke-QuietNative { git show-ref --verify --quiet "refs/heads/$($liveDoc.branch)" } | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        $count = Invoke-QuietNative { git rev-list --count "main..$($liveDoc.branch)" }
+                        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($count)) {
+                            $commits = ($count | Select-Object -First 1)
+                        }
+                    }
+                }
 
                 # 客观探针 2：日志卡死检测
                 $logFile = Join-Path $LogsDir "$id.log"
@@ -310,7 +348,7 @@ switch ($Command) {
                     elseif ($liveDoc.handover.next_action) { $note = $liveDoc.handover.next_action }
                 }
 
-                $rows += "| ``$id`` | $($liveDoc.title) | Wave$($liveDoc.wave) | **$status** | $commits | $note |"
+                $rows += "| ``$id`` | $($liveDoc.title) | Wave $($liveDoc.wave) | **$status** | $commits | $note |"
                 Write-Host ("  [{0,-15}] {1} (Commits:{2}) -> {3}" -f $status, $id, $commits, $note)
             }
         }
@@ -323,9 +361,9 @@ switch ($Command) {
         if ($alerts.Count -gt 0) {
             $nextCmd = "检测到异常任务 [$($alerts -join ', ')]，请主会话读取对应任务文档与 .ai/logs/ 介入排障。"
         } elseif ($readyMerge.Count -gt 0) {
-            $nextCmd = "执行 '.\.ai\scripts\orchestrate.ps1 collect $($readyMerge[0])' 进行硬核验合并与归档。"
+            $nextCmd = "执行 '$RunPrefix collect $($readyMerge[0])' 进行硬核验合并与归档。"
         } elseif ($readyDispatch.Count -gt 0) {
-            $nextCmd = "有已解锁的待派发任务 [$($readyDispatch -join ', ')]，可执行 '.\.ai\scripts\orchestrate.ps1 dispatch' 并发启动。"
+            $nextCmd = "有已解锁的待派发任务 [$($readyDispatch -join ', ')]，可执行 '$RunPrefix dispatch' 并发启动。"
         } elseif ((Test-Path $TasksDir) -and @(Get-ChildItem -Path $TasksDir -Filter "T*.md").Count -eq 0) {
             $nextCmd = "所有任务已清空归档！请回到主会话运行回归测试并生成 docs/04_REVIEW.md 收尾。"
         }
@@ -401,8 +439,12 @@ $($rows -join "`n")
         $branch = $doc.branch
 
         # 门禁 2：核验 JSON 交接回执完整性
-        if (-not $doc.handover -or ($doc.handover.mve_passed -ne $true)) {
-            Write-Host "[BLOCKED] 任务 $id 的 HANDOVER JSON 缺失或 mve_passed 不为 true，拒绝合并！" -ForegroundColor Red
+        if (-not $doc.handover -or $doc.handover.status -ne "READY_FOR_MERGE" -or $doc.handover.mve_passed -ne $true) {
+            Write-Host "[BLOCKED] 任务 $id 的 HANDOVER JSON 缺失，或 status 不为 READY_FOR_MERGE，或 mve_passed 不为 true，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+        if ([string]::IsNullOrWhiteSpace($branch)) {
+            Write-Host "[BLOCKED] 任务 $id 的 branch 字段为空，无法核验改动范围，拒绝合并！" -ForegroundColor Red
             exit 1
         }
 
@@ -489,7 +531,9 @@ $($rows -join "`n")
                 $allowLines += (($w.ToString() -replace '\\', '/') -replace '^\./', '')
             }
         }
-        [IO.File]::WriteAllLines($allowlistFile, $allowLines, (New-Object Text.UTF8Encoding($false)))
+        # 强制纯 LF：WriteAllLines 在 Windows 下写 CRLF，会让 Git Bash 的 grep -Fxq 整行匹配失败
+        $allowText = ($allowLines -join "`n") + "`n"
+        [IO.File]::WriteAllText($allowlistFile, $allowText, (New-Object Text.UTF8Encoding($false)))
 
         git add docs/
         $env:AI_SQUASH_MERGE = "1"
@@ -529,5 +573,6 @@ $($rows -join "`n")
         $branches = @(git branch --list "feat/$id" "feat/$id-*") | ForEach-Object { $_.Trim().TrimStart('*').Trim() } | Where-Object { $_ -ne "" }
         foreach ($b in $branches) { git branch -D $b }
         Write-Host "[DONE] 任务 $id 沙盒与分支已安全清理。`n" -ForegroundColor Green
+        & $PSCommandPath sync
     }
 }
