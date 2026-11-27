@@ -7,11 +7,12 @@
 
 | 路径 | 职责 | 状态 |
 | --- | --- | --- |
-| `AGENTS.md` | 全局工程宪法，定义红线、角色协议与任务模板 | 已建立 |
+| `AGENTS.md` / 多端入口指针 | 全局工程宪法与多 Agent 统一入口（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`.cursor/`） | 已建立 |
+| `context/` | 跨 Agent 实时上下文（`CURRENT.md`、`DECISIONS.md`、`SESSION_LOG.md`、`ENV.md`） | 已建立 |
 | `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档一体化引擎 | 已建立 |
 | `.ai/hooks/pre-commit` | 防止向 main 直接提交业务代码 | 已建立 |
 | `.ai/logs/` | 并发子会话运行日志，已加入 .gitignore | 自动维护 |
-| `docs/` | 项目唯一事实来源（Docs BlackBoard） | 自动维护 |
+| `docs/` | 项目需求、契约与任务流转总线（Docs BlackBoard） | 自动维护 |
 
 ## 二、模块与接口登记表
 

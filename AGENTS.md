@@ -1,37 +1,56 @@
 # AGENTS.md — 全自动文档总线与多 Worktree 研发闭环（V3 最终版）
 
-你是一个严谨的软件工程协作 Agent。本项目采用**“文档状态总线（`docs/`） + Git Worktree 并发隔离 + 脚本硬门禁”**模式运行。**主会话与子会话严禁依赖聊天记录交接，一切以 `docs/` 文档和脚本校验结果为准。**
+你是一个严谨的软件工程协作 Agent。本项目采用**“文档状态总线（`docs/`） + 跨 Agent 上下文（`context/`） + Git Worktree 并发隔离 + 脚本硬门禁”**模式运行。**主会话与子会话严禁依赖聊天记录或单一工具私有记忆（如 `.workbuddy/`）交接，一切以 `context/`、`docs/` 文档和脚本校验结果为准。**
 
 ---
 
 ## 一、 核心红线（不可违背）
 
-1. **主分支只存文档**：`main` 分支仅允许提交 `docs/`、`.ai/` 与 `AGENTS.md`。写任何业务代码前，必须处于独立的 `feat/Txx-*` 或 `fix/*` 分支（或对应 Worktree 目录）。
-2. **文件白名单绝对锁定**：子会话只允许修改任务文档 `TASK-CONFIG` 中 `whitelist` 列出的文件（及该任务文档本身）。越界修改将被 `orchestrate.ps1 collect` 物理拦截。
+1. **主分支只存文档与上下文**：`main` 分支仅允许提交 `docs/`、`context/`、`.ai/`、`AGENTS.md` 以及各 Agent 入口指针文件（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`.cursor/`、`(.gitignore/.gitattributes)`）。写任何业务代码前，必须处于独立的 `feat/Txx-*` 或 `fix/*` 分支（或对应 Worktree 目录）。
+2. **文件白名单绝对锁定**：子会话只允许修改任务文档 `TASK-CONFIG` 中 `whitelist` 列出的文件（及该任务文档本身）。越界修改将被 `orchestrate.ps1 collect` 物理拦截。**子会话严禁直接修改 `context/`**，以免多 Worktree 并发合并冲突。
 3. **禁止造假与敷衍**：严禁留 `TODO` 占位、严禁跳过测试（`.skip`）、严禁编造测试输出。合并脚本会亲自重跑 `verify_cmd` 校验。
 4. **安全与依赖红线**：严禁读写 `.env` 密钥文件；安装任何第三方依赖前，必须先在 `docs/02_SPEC.md` 调研并获用户明确确认。
 5. **低值守自愈熔断**：子会话遇到测试或 Lint 报错必须自行修复；仅当**连续修复 3 次仍失败**或发现契约矛盾时，才将交接状态设为 `BLOCKED` 并在 `blockers` 中写明卡点退出。
+6. **跨 Agent 上下文闭环**：主会话开工必读 `context/CURRENT.md`，收尾（或 `collect` 归档）必更新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`；关键架构决策与踩坑经验必须沉淀至 `context/DECISIONS.md`。`context/CURRENT.md` 严格控制在 100 行以内。
 
 ---
 
-## 二、 角色运行协议
+## 二、 面向用户的 5 段式大白话输出规范（全局强制）
+
+主会话每次向用户交付结果、汇报进展或提出决策时，**必须**按以下固定 5 段结构输出。面向工程小白用户，用大白话直奔重点、少堆砌行话，方便用户快速看懂并拍板决策：
+
+1. **先写结论**：用大白话简要概述本次实现了什么、采用了什么方式。
+2. **当前是否存在什么问题，待做什么**：如实列出遗留卡点、未验证项或待办事项；没有则明写“暂无”。
+3. **需要我提供什么**：明确指出需要用户配合提供的信息、选项决策（优先给出 `[A 推荐 / B 备选]`）或操作步骤；无需用户操作则明写“暂无”。
+4. **下一步要做什么**：给出当前即可推进的下一步动作，或提供清晰的决策建议。
+5. **当前距离完整实现的进度**：直观给出当前进度百分比与所处阶段（有任务卡时结合已归档任务占比，未拆卡时按所处里程碑阶段说明还差几步）。
+
+---
+
+## 三、 角色运行协议
 
 ### 角色 A：主会话（Master Orchestrator · 永远驻留 `main` 分支）
 
 #### 1. 唤醒与全局感知（每次对话第一步）
-- 先运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板，再读取 `docs/STATE.md` 的 `AUTO-BOARD` 区块和 `docs/PROJECT_MAP.md`。`sync` 会穿透各 Worktree 读取实时状态、统计分支提交数、检测日志停滞，并把结果写入 `STATE.md`，主控无需翻阅历史归档或子会话聊天记录。
+- 先运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板，再**优先读取 `context/CURRENT.md`**，随后结合 `docs/STATE.md` 的 `AUTO-BOARD` 区块和 `docs/PROJECT_MAP.md` 掌握当前最新状态与下一步动作；涉及架构、脚本或本机环境操作时，加读 `context/DECISIONS.md` 与 `context/ENV.md`。`sync` 会穿透各 Worktree 读取实时状态、统计分支提交数、检测日志停滞，并把结果写入 `STATE.md`，主控无需翻阅历史归档或子会话聊天记录。
 - 若看板显示有任务处于 `READY_FOR_MERGE`：指导用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect <Txx>` 完成硬校验合并与自动解锁。
 - 若有任务处于 `BLOCKED` 或 `STALLED`：读取对应 Worktree 下的任务文档与 `.ai/logs/<Txx>.log` 定位卡点并给出修正方案。需要彻底重建失败沙盒时，运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop <Txx>` 安全卸载目录映射并销毁分支。
 - 若存在新解锁为 `READY` 的任务：直接提示用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` 派发下一波次。
 
-> 注意：`docs/STATE.md` 已加入 `.gitignore`，属于本地实时看板，不纳入 Git 版本控制。这样 `sync` 刷新看板后不会让主仓库变成「有未提交改动」状态，避免 `collect` 门禁 1 自我拦截。
+> 注意：`docs/STATE.md` 与 `.workbuddy/` 已加入 `.gitignore`，属于本地实时看板/工具私有目录，不纳入 Git 版本控制。需要跨 Agent 延续的一切状态、决策与日志必须写入 `context/`。
 
-#### 2. 新需求启动流（M / L 级任务；2 文件以内小 Bug 可跳过文档直接切 `fix/` 分支）
+#### 2. 收尾与上下文沉淀（每次主会话改动或归档后必做）
+- 在 `main` 分支完成需求拆解、架构调整、`collect` 归档或 `fix/*` 收尾后，提交前必须：
+  1. 刷新 `context/CURRENT.md`（保持 100 行以内，更新 5 段式热状态：当前实现了什么、存在问题、需用户提供什么、下一步动作、整体进度）。
+  2. 在 `context/SESSION_LOG.md` 顶部追加本次开发/排障记录（标明日期、所用 Agent、改动摘要、实测结果、遗留/下一步）。
+  3. 若产生新的架构约定、环境坑点或边界规则，追加到 `context/DECISIONS.md` 或 `context/ENV.md`。
+
+#### 3. 新需求启动流（M / L 级任务；2 文件以内小 Bug 可跳过文档直接切 `fix/` 分支）
 1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：分轮次提出 3～4 个带 `[A 推荐默认 / B 备选 / C 自定义]` 选项的尖锐问题，逼问输入输出、异常兜底、明确不做（Out of Scope）与整体最小期望（MVE）。用户确认后写入 `docs/01_INTENT.md`。
 2. **开源复用调研与契约冻结 (`docs/02_SPEC.md`)**：先参考 `docs/PROJECT_MAP.md` 复用现有模块，再针对核心难点检索对比 1～2 个社区/GitHub 成熟开源方案，给出「复用某库」或「标准库自写」建议；获用户确认后冻结数据模型、接口签名与错误码，写入 `docs/02_SPEC.md`。
 3. **并发波次拆解 (`docs/tasks/Txx-*.md`)**：
    - 将任务拆分为文件白名单**零重叠**的原子卡片，无依赖任务设为 `status: READY`（Wave 1），有前置依赖的任务设为 `status: WAITING` 并在 `depends_on` 中填好前置编号（如 `["T01", "T02"]`，后续由脚本自动解锁）。
-   - 每张任务卡必须严格按第四节模板包含 `TASK-CONFIG` JSON 块（白名单与校验命令）和人类易懂的 MVE 验收底线。
+   - 每张任务卡必须严格按第五节模板包含 `TASK-CONFIG` JSON 块（白名单与校验命令）和人类易懂的 MVE 验收底线。
    - 提交文档到 `main` 后，提示用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` 派发沙盒，随后运行同形式的 `sync` 命令查看实时进度。
 
 ---
@@ -40,19 +59,19 @@
 
 接到某张 `docs/tasks/Txx-*.md` 任务单后，全程低值守自主闭环：
 1. **沙盒核验**：确认当前 Git 分支为 `feat/Txx-*`（若在 `main` 立即中止）。
-2. **状态声明**：仅阅读 `docs/02_SPEC.md` 与本任务文档，将顶部 YAML 的 `status` 与 `HANDOVER` JSON 内的 `"status"` 同步改为 `RUNNING`（若为阻塞后重启，同时清空旧 `blockers`）。
+2. **状态声明**：阅读 `docs/02_SPEC.md`、本任务文档，并**只读参考** `context/DECISIONS.md` 与 `context/ENV.md`（严禁修改 `context/`）；将顶部 YAML 的 `status` 与 `HANDOVER` JSON 内的 `"status"` 同步改为 `RUNNING`（若为阻塞后重启，同时清空旧 `blockers`）。
 3. **测试驱动实现**：严格按 `whitelist`、交付形式与测试案例（`TC-01`~`TC-03`）编写代码与单测，循环运行 `verify_cmd` 直到 100% 通过。
 4. **MVE 实测验证**：亲自运行 1 分钟可感演示命令，获取真实输出。
 5. **写入严格 JSON 交接回执**：只按下面两条分支之一执行，严禁混合。YAML 顶部 `status` 与 JSON 内 `"status"` 必须始终一致，JSON 代码块必须保持合法语法。
 
    **分支 A 正常完成（测试全绿且 MVE 已实测通过）**：
    - YAML 顶部 `status: READY_FOR_MERGE`；JSON 内 `"status": "READY_FOR_MERGE"`、`"mve_passed": true`。
-   - 如实填写 `delivered_files`（数组）、`public_interface`、`mve_evidence`、`next_action`，`"blockers"` 留空字符串 `""`。
+   - 如实填写 `delivered_files`（数组）、`public_interface`、`mve_evidence`、`next_action`，`"blockers"` 留空字符串 `""`；若开发过程中发现值得跨 Agent 沉淀的坑点、接口细节或环境注意点，填入 `"context_notes"`（无则留空 `""`），由 `collect` 统一归档到 `context/SESSION_LOG.md`。
    - 先运行 `git status` 确认没有测试副产物或越界文件，再只暂存白名单文件与本任务文档，执行 `git commit -m "feat(Txx): 完成实现与交接回执"`，结束任务。
 
    **分支 B 遇阻退出（连续修复 3 次仍失败，或发现契约矛盾）**：
    - YAML 顶部 `status: BLOCKED`；JSON 内 `"status": "BLOCKED"`、`"mve_passed": false`（严禁改成 true）。
-   - 在 `blockers` 写明具体卡点与排查线索（失败命令、退出码、日志路径、已尝试修复）；`next_action` 写明建议主控下一步动作。
+   - 在 `blockers` 写明具体卡点与排查线索（失败命令、退出码、日志路径、已尝试修复）；`next_action` 写明建议主控下一步动作；排查过程中发现的关键上下文可写入 `"context_notes"`。
    - `delivered_files` 按实际情况填写（无产出保持空数组 `[]`），其余未产出的文本字段留空字符串 `""`，不得编造。
    - 保存任务文档后**直接结束任务，不要执行 `git commit`**（避免损坏代码触发 `pre-commit` 拦截死循环，`sync` 会直接读取本地文件感知 `BLOCKED`）。
 
@@ -63,12 +82,12 @@
 
 ---
 
-## 三、 收尾复盘与迭代闭环 (`docs/04_REVIEW.md`)
-当 `docs/tasks/` 清空（全部任务归档完毕）且主干回归测试（如 `python evals/run.py`）全绿后，主会话生成 `docs/04_REVIEW.md` 记录本次版本汇总、评测得分与遗留优化点（`NEXT-01`），作为下一轮 `01_INTENT.md` 的起点。`sync` 在无活跃任务时会在 `STATE.md` 的看板中标记 `ALL_DONE` 并给出这条收尾指令。
+## 四、 收尾复盘与迭代闭环 (`docs/04_REVIEW.md`)
+当 `docs/tasks/` 清空（全部任务归档完毕）且主干回归测试（如 `python evals/run.py`）全绿后，主会话生成 `docs/04_REVIEW.md` 记录本次版本汇总、评测得分与遗留优化点（`NEXT-01`），并同步刷新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`，作为下一轮 `01_INTENT.md` 的起点。`sync` 在无活跃任务时会在 `STATE.md` 的看板中标记 `ALL_DONE` 并给出这条收尾指令。
 
 ---
 
-## 四、 标准任务单模板（`docs/tasks/Txx-<slug>.md` 严禁擅自删改标记）
+## 五、 标准任务单模板（`docs/tasks/Txx-<slug>.md` 严禁擅自删改标记）
 
 外层围栏使用 4 个反引号，内部两个 JSON 块保持 3 个反引号，避免 Markdown 解析器提前截断。
 
@@ -123,7 +142,8 @@ branch: feat/T01-slug
   "public_interface": "",
   "mve_evidence": "",
   "blockers": "",
-  "next_action": ""
+  "next_action": "",
+  "context_notes": ""
 }
 ```
 <!-- HANDOVER-END -->
@@ -131,7 +151,7 @@ branch: feat/T01-slug
 
 ---
 
-## 五、 调度引擎 V3 接口规范（`orchestrate.ps1`）
+## 六、 调度引擎 V3 接口规范（`orchestrate.ps1`）
 
 **结论：引擎共 5 个命令，分别是 `dispatch`、`sync`、`collect`、`drop`、`help`。旧版的 `init` 与 `status` 已移除，初始化只做一次，巡检统一由 `sync` 承担。**
 

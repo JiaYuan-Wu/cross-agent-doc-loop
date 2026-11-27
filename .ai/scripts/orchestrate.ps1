@@ -68,6 +68,7 @@ $TasksDir   = Join-Path $RepoRoot "docs\tasks"
 $ArchiveDir = Join-Path $RepoRoot "docs\archive"
 $StateFile  = Join-Path $RepoRoot "docs\STATE.md"
 $MapFile    = Join-Path $RepoRoot "docs\PROJECT_MAP.md"
+$SessionLogFile = Join-Path $RepoRoot "context\SESSION_LOG.md"
 $LogsDir    = Join-Path $RepoRoot ".ai\logs"
 # 所有终端提示与 STATE.md 下一步指令统一使用可直接复制的完整命令
 $RunPrefix  = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$RepoRoot\.ai\scripts\orchestrate.ps1`""
@@ -233,6 +234,40 @@ function Update-ProjectMap {
     Write-Host "  [MAP] 已自动更新项目现状地图: docs/PROJECT_MAP.md" -ForegroundColor DarkCyan
 }
 
+function Update-SessionLog {
+    param($Doc)
+    $contextDir = Split-Path $SessionLogFile -Parent
+    if (-not (Test-Path $contextDir)) {
+        New-Item -ItemType Directory -Force -Path $contextDir | Out-Null
+    }
+    if (-not (Test-Path $SessionLogFile)) {
+        $header = "# SESSION_LOG — 跨 Agent 开发与交接流水账`n`n> 按时间倒序记录。每次有效开发、排障或 collect 归档收尾时追加一条。`n"
+        [IO.File]::WriteAllText($SessionLogFile, $header, (New-Object Text.UTF8Encoding($true)))
+    }
+
+    $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
+    $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { "无" }
+    $notes = if ($Doc.handover -and $Doc.handover.context_notes) { $Doc.handover.context_notes } else { "无" }
+    $nextAct = if ($Doc.handover -and $Doc.handover.next_action) { $Doc.handover.next_action } else { "运行 sync 检查后续波次" }
+    $entry = @"
+## $(Get-Date -Format 'yyyy-MM-dd HH:mm') | Agent: Sub-Agent ($($Doc.task_id)) | 归档 $($Doc.title)
+- **改动摘要**：交付文件 ``$files``；对外接口：$iface
+- **交接与坑点备注**：$notes
+- **验证结果**：门禁 3 白名单与门禁 4 `verify_cmd` 实测通过，已 Squash 合并至 ``main``。
+- **遗留 / 下一步**：$nextAct
+"@
+
+    $existing = Get-Content $SessionLogFile -Raw -Encoding UTF8
+    $firstSection = $existing.IndexOf("`n## ")
+    if ($firstSection -ge 0) {
+        $updated = $existing.Insert($firstSection + 1, "$entry`n`n")
+    } else {
+        $updated = $existing.TrimEnd() + "`n`n$entry`n"
+    }
+    [IO.File]::WriteAllText($SessionLogFile, $updated, (New-Object Text.UTF8Encoding($true)))
+    Write-Host "  [CONTEXT] 已自动追加交接流水账: context/SESSION_LOG.md" -ForegroundColor DarkCyan
+}
+
 switch ($Command) {
     "help" {
         Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
@@ -286,7 +321,7 @@ switch ($Command) {
 
             Init-WorktreeEnv -WtPath $wtPath
 
-            $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md 和 docs/tasks/$($doc.file_name)，独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块并提交到当前分支。"
+            $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md、docs/tasks/$($doc.file_name) 并只读参考 context/DECISIONS.md 与 context/ENV.md（严禁修改 context/），独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块（如有坑点或跨会话交接建议请填在 context_notes）并提交到当前分支。"
             $dispatched += [PSCustomObject]@{ Id = $id; Title = $doc.title; WtPath = $wtPath; Prompt = $prompt }
 
             if (-not [string]::IsNullOrWhiteSpace($HeadlessAgentCmd)) {
@@ -558,6 +593,7 @@ $($rows -join "`n")
         }
 
         Update-ProjectMap -Doc $doc
+        Update-SessionLog -Doc $doc
         $unlocked = Unlock-DependentTasks
 
         # 授权来源必须是门禁 3 已核验的 Git 实际路径，与 pre-commit 的严格大小写匹配保持同一套标准
@@ -570,6 +606,7 @@ $($rows -join "`n")
         [IO.File]::WriteAllText($allowlistFile, $allowText, (New-Object Text.UTF8Encoding($false)))
 
         git add docs/
+        if (Test-Path $SessionLogFile) { git add context/SESSION_LOG.md }
         $env:AI_SQUASH_MERGE = "1"
         try {
             git commit -m "feat($id): $($doc.title) [门禁通过并已归档]"

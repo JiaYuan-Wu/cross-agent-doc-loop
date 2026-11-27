@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 防直推 main 本地钩子
-# 规则 1: main 分支只允许提交 docs/ .ai/ AGENTS.md .gitignore .gitattributes
+# 规则 1: main 分支只允许提交 docs/ context/ .ai/ AGENTS.md 多端入口指针 .gitignore .gitattributes
 #         业务代码必须走 feat/Txx-* 或 fix/* 分支
 # 规则 2: 所有分支一律禁止新增或修改密钥与凭据文件（.env、*.key、*.pem 等），删除清理不受限
 # 特例: orchestrate.ps1 collect 门禁通过后执行 squash merge，业务代码会进入暂存区。
@@ -33,10 +33,10 @@ if [ "$AI_SQUASH_MERGE" = "1" ] && [ -f "$allowlist_file" ]; then
   squash_ok=1
 fi
 
-# 文档类文件基础放行
+# 文档与上下文类文件基础放行
 is_doc() {
   case "$1" in
-    docs/*|.ai/*|AGENTS.md|.gitignore|.gitattributes) return 0 ;;
+    docs/*|context/*|.ai/*|AGENTS.md|CLAUDE.md|GEMINI.md|WORKBUDDY.md|.cursor/*|.gitignore|.gitattributes) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -93,6 +93,25 @@ if [ -n "$violations" ]; then
     printf "\033[33m提示: 以上文件不在 .ai/logs/.squash_allowlist 任务白名单内。\033[0m\n"
   fi
   exit 1
+fi
+
+# 软提醒：在 main 提交 docs/ 或 Squash 合并业务代码时，检查是否顺带更新了 context/CURRENT.md
+has_docs_or_code=0
+has_context_current=0
+while IFS= read -r -d '' file; do
+  case "$file" in
+    context/CURRENT.md) has_context_current=1 ;;
+    docs/*) has_docs_or_code=1 ;;
+    *)
+      if [ "$squash_ok" -eq 1 ]; then
+        has_docs_or_code=1
+      fi
+      ;;
+  esac
+done < "$staged_file"
+
+if [ "$has_docs_or_code" -eq 1 ] && [ "$has_context_current" -eq 0 ]; then
+  printf "\033[33m[pre-commit 提醒] 本次 main 提交未同步更新 context/CURRENT.md，请记得在收尾前刷新当前状态与下一步动作。\033[0m\n"
 fi
 
 exit 0

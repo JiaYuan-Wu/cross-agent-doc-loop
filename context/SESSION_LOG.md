@@ -1,0 +1,21 @@
+# SESSION_LOG — 跨 Agent 开发与交接流水账
+
+> 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
+
+## 2026-11-27 | Agent: Antigravity | 建立跨 Agent `context/` 体系与 5 段式汇报规范
+- **改动摘要**：
+  - 新增 `context/CURRENT.md`、`context/DECISIONS.md`、`context/SESSION_LOG.md`、`context/ENV.md`，从 `.workbuddy/memory/2026-11-25.md` 迁移关键决策与坑点。
+  - 在根目录新增多 Agent 入口指针：`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`.cursor/rules/00-context.mdc`，统一指向 `AGENTS.md` 与 `context/CURRENT.md`。
+  - 更新 `AGENTS.md`：增加“5 段式小白友好输出规范”、开工必读 `context/` 流程、子会话 `HANDOVER.context_notes` 字段约定。
+  - 更新 `.ai/hooks/pre-commit`：放行 `context/*` 与多 Agent 入口文件；在 `main` 提交 `docs/`（非仅归档场景）或 Squash 合并时，若未附带 `context/CURRENT.md` 则给出黄色提醒（软提醒放行）。
+  - 更新 `.ai/scripts/orchestrate.ps1`：在 `dispatch` 口令中提示读取 `context/DECISIONS.md` / `context/ENV.md` 并填写 `context_notes`；在 `collect` 归档时自动将任务摘要与 `context_notes` 追加到 `context/SESSION_LOG.md` 并提醒更新 `context/CURRENT.md`。
+- **验证结果**：见本轮提交前回归结果（`pre-commit` 钩子测试、`orchestrate.ps1` 语法与 `help`/`sync`/`dispatch` 实测）。
+- **遗留 / 下一步**：等待用户提出首个业务需求，启动 `docs/01_INTENT.md` GrillMe 拷问。
+
+## 2026-11-25 | Agent: WorkBuddy | 建立 V3 文档总线与全量门禁加固（历史摘要）
+- **改动摘要**：
+  - 初始化 Git 仓库与文档总线骨架（`6ced549`、`d264509`），升级调度引擎至 V3（`90e74e3`）并对齐 `AGENTS.md`（`759e71e`）。
+  - 解除 `docs/STATE.md` 跟踪并把 `.workbuddy/` 加入 `.gitignore`（`7784346`），打通 `collect` + `.ai/logs/.squash_allowlist` + `pre-commit` 双向契约（`6c36593`）。
+  - 完成角色 B 分支拆分与防呆修正（`99dd021`、`4e177ed`），完成 P0/P1 加固与 `.gitattributes` LF 锁定（`c2f65fa`、`f57d871`），统一大小写联动与 `collect` 信任边界（`c9d6dbe`、`1dffa92`）。
+- **验证结果**：`orchestrate.ps1` 语法、PowerShell `help`/`sync`/`dispatch` 退出码及隔离仓库钩子多场景实测通过；工作区干净。
+- **遗留 / 下一步**：尚未用真实业务任务卡端到端验证 `dispatch` → `collect`。
