@@ -235,11 +235,14 @@ function Update-ProjectMap {
 
     $existing = Get-Content $MapFile -Raw -Encoding UTF8
     if ($existing -match '(?s)(<!-- MAP-TABLE-START -->)(.*?)(<!-- MAP-TABLE-END -->)') {
-        $innerLines = ($Matches[2] -split '\r?\n') | Where-Object {
+        $startTag = $Matches[1]
+        $innerRaw = $Matches[2]
+        $endTag   = $Matches[3]
+        $innerLines = ($innerRaw -split '\r?\n') | Where-Object {
             -not [string]::IsNullOrWhiteSpace($_) -and ($_ -notmatch '暂无业务模块')
         }
         $updatedInner = ($innerLines + $row) -join "`n"
-        $replacement = "$($Matches[1])`n$updatedInner`n$($Matches[3])"
+        $replacement = "$startTag`n$updatedInner`n$endTag"
         $updated = [regex]::Replace($existing, '(?s)<!-- MAP-TABLE-START -->.*?<!-- MAP-TABLE-END -->', { param($m) $replacement })
         [IO.File]::WriteAllText($MapFile, $updated, $utf8NoBom)
     } else {
