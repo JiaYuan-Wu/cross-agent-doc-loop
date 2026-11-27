@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-11-27 | Agent: Antigravity | 补齐国内主流 AI 编程工具多端入口
+- **改动摘要**：新增 `CODEBUDDY.md`（CodeBuddy）、`QWEN.md`（Qwen Code）、`.trae/rules/project_rules.md`（Trae）、`.lingma/rules/project_rule.md`（通义灵码 / Qoder）与 `.comate/rules/project_rules.md`（文心快码 Comate），同步更新 `pre-commit`、`doctor` 与 `cross-agent-doc-loop` Skill。
+- **验证结果**：`doctor` 全项通过，`pre-commit` 放行校验与隔离初始化测试通过。
+- **遗留 / 下一步**：等待用户提出首个业务需求，启动 `docs/01_INTENT.md` GrillMe 拷问。
+
 ## 2026-11-27 | Agent: Antigravity | 全量 P0/P1 精修加固（防截断、表格锚点、归档防篡改、`doctor` 体检）
 - **改动摘要**：
   - 将 `AGENTS.md` 瘦身并拆出按需手册 `docs/WORKFLOW_REF.md`，消除触及 24 KB 规则上限风险，并统一 `fix/*` 小 Bug 经轻量卡走 `collect` 门禁。
