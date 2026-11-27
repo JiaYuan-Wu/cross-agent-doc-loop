@@ -7,7 +7,7 @@
 - **所处阶段**：阶段 0 完成（V3 文档总线 + 跨 Agent 上下文闭环 + 全面精修加固已就绪）
 
 ## 1. 当前结论与已实现状态
-- 已建成精简版 `AGENTS.md`（按需拆出 `docs/WORKFLOW_REF.md`，远离 24 KB 规则截断线）与国内外主流多端入口指针（Codex、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`）。
+- 已建成精简版 `AGENTS.md`（按需拆出 `docs/WORKFLOW_REF.md`，远离 24 KB 规则截断线）与国内外主流多端入口指针（Codex、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）。
 - 已建成跨 Agent 上下文 `context/`、`pre-commit` 防直推/软提醒门禁，以及含 `doctor` 体检、`MAP-TABLE` 锚点插表和归档防篡改保护的 `orchestrate.ps1`。
 - 已配置全局可复用 Skill `cross-agent-doc-loop`。
 
