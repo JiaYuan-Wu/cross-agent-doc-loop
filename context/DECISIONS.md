@@ -25,3 +25,7 @@
 ## D-05：多 Worktree 并发防冲突：`context/` 仅允许主会话或 `collect` 在 `main` 写入
 - **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
 - **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
+
+## D-06：`AGENTS.md` 规则瘦身、归档防篡改与 `fix/*` 通道统一
+- **结论**：`AGENTS.md` 精简保留核心红线/输出规范/角色流程（控制在 10 KB 内，远离 Antigravity `24,000` 字节单文件截断线），详细模板与调度表拆至 `docs/WORKFLOW_REF.md`；`collect` 归档任务卡始终取 `main` 冻结正文 + 沙盒 `HANDOVER` 回执；2 文件以内小 Bug 跳过 `01_INTENT`/`02_SPEC` 后仍走极简 `Txx` 任务卡与 `collect` 门禁。
+- **原因**：避免主规则触及 24 KB 截断线导致底部模板失效，修复 `merge --squash` 覆盖任务卡正文导致的归档污染，同时消除 `fix/*` 分支与 `pre-commit` 之间的合入矛盾。

@@ -12,6 +12,9 @@
 # 查看帮助
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help
 
+# 一键环境体检（钩子/换行/BOM/忽略规则/上下文/入口）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor
+
 # 刷新全局看板 docs/STATE.md
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync
 

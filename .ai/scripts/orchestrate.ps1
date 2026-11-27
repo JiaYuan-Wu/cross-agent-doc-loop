@@ -2,6 +2,7 @@
 .SYNOPSIS
     V3 最终版：文档状态总线 + 多 Worktree 并发调度 + 硬门禁校验 + 自动解锁归档引擎
 .EXAMPLE
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01
@@ -10,7 +11,7 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("dispatch", "sync", "collect", "drop", "help")]
+    [ValidateSet("dispatch", "sync", "collect", "drop", "doctor", "help")]
     [string]$Command = "help",
 
     [Parameter(Position = 1)]
@@ -221,28 +222,42 @@ function Unlock-DependentTasks {
 
 function Update-ProjectMap {
     param($Doc)
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
     if (-not (Test-Path $MapFile)) {
-        $header = "# 项目现状地图 (PROJECT_MAP)`n> 每次任务合并归档时由脚本自动追加，主会话只需读此文件即可了解全项目模块与接口。`n`n| 归档日期 | 任务号 | 核心模块与交付文件 | 对外暴露接口 / 能力摘要 |`n| :--- | :--- | :--- | :--- |`n"
-        Set-Content -Path $MapFile -Value $header -Encoding UTF8
+        $header = "# PROJECT_MAP — 项目模块与接口地图`n`n<!-- MAP-TABLE-START -->`n| 归档日期 | 任务号 | 核心模块与交付文件 | 对外暴露接口 / 能力摘要 |`n| :--- | :--- | :--- | :--- |`n<!-- MAP-TABLE-END -->`n"
+        [IO.File]::WriteAllText($MapFile, $header, $utf8NoBom)
     }
     $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
     $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { $Doc.title }
     $filesCell = Format-MarkdownCell $files
     $ifaceCell = Format-MarkdownCell $iface
     $row = "| $(Get-Date -Format 'yyyy-MM-dd') | ``$($Doc.task_id)`` | ``$filesCell`` | $ifaceCell |"
-    Add-Content -Path $MapFile -Value $row -Encoding UTF8
+
+    $existing = Get-Content $MapFile -Raw -Encoding UTF8
+    if ($existing -match '(?s)(<!-- MAP-TABLE-START -->)(.*?)(<!-- MAP-TABLE-END -->)') {
+        $innerLines = ($Matches[2] -split '\r?\n') | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_) -and ($_ -notmatch '暂无业务模块')
+        }
+        $updatedInner = ($innerLines + $row) -join "`n"
+        $replacement = "$($Matches[1])`n$updatedInner`n$($Matches[3])"
+        $updated = [regex]::Replace($existing, '(?s)<!-- MAP-TABLE-START -->.*?<!-- MAP-TABLE-END -->', { param($m) $replacement })
+        [IO.File]::WriteAllText($MapFile, $updated, $utf8NoBom)
+    } else {
+        Add-Content -Path $MapFile -Value $row -Encoding UTF8
+    }
     Write-Host "  [MAP] 已自动更新项目现状地图: docs/PROJECT_MAP.md" -ForegroundColor DarkCyan
 }
 
 function Update-SessionLog {
     param($Doc)
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
     $contextDir = Split-Path $SessionLogFile -Parent
     if (-not (Test-Path $contextDir)) {
         New-Item -ItemType Directory -Force -Path $contextDir | Out-Null
     }
     if (-not (Test-Path $SessionLogFile)) {
         $header = "# SESSION_LOG — 跨 Agent 开发与交接流水账`n`n> 按时间倒序记录。每次有效开发、排障或 collect 归档收尾时追加一条。`n"
-        [IO.File]::WriteAllText($SessionLogFile, $header, (New-Object Text.UTF8Encoding($true)))
+        [IO.File]::WriteAllText($SessionLogFile, $header, $utf8NoBom)
     }
 
     $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
@@ -264,17 +279,82 @@ function Update-SessionLog {
     } else {
         $updated = $existing.TrimEnd() + "`n`n$entry`n"
     }
-    [IO.File]::WriteAllText($SessionLogFile, $updated, (New-Object Text.UTF8Encoding($true)))
+    [IO.File]::WriteAllText($SessionLogFile, $updated, $utf8NoBom)
     Write-Host "  [CONTEXT] 已自动追加交接流水账: context/SESSION_LOG.md" -ForegroundColor DarkCyan
 }
 
 switch ($Command) {
     "help" {
         Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
+        Write-Host "  doctor          只读体检 6 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口）"
         Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话"
         Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md"
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 自动解锁下波"
         Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支`n"
+    }
+
+    "doctor" {
+        Write-Host "`n正在执行跨 Agent 工程环境体检 (doctor)...`n" -ForegroundColor Cyan
+        $failures = 0
+
+        function Report-Check {
+            param([bool]$Ok, [string]$Name, [string]$FixHint)
+            if ($Ok) {
+                Write-Host "  [PASS] $Name" -ForegroundColor Green
+            } else {
+                Write-Host "  [FAIL] $Name" -ForegroundColor Red
+                if ($FixHint) { Write-Host "         修复建议: $FixHint" -ForegroundColor Yellow }
+                $script:failures++
+            }
+        }
+
+        $hooksPath = (Invoke-QuietNative { git config --get core.hooksPath })
+        Report-Check ($LASTEXITCODE -eq 0 -and "$hooksPath".Trim() -eq ".ai/hooks") "Git core.hooksPath 指向 .ai/hooks" "git config core.hooksPath .ai/hooks"
+
+        $hookFile = Join-Path $RepoRoot ".ai\hooks\pre-commit"
+        $hookOk = $false
+        if (Test-Path $hookFile) {
+            $hb = [IO.File]::ReadAllBytes($hookFile)
+            $hookOk = -not ($hb -contains 0x0D)
+        }
+        Report-Check $hookOk "pre-commit 钩子存在且为纯 LF 换行" "确保 .gitattributes 包含 '.ai/hooks/pre-commit text eol=lf' 并转换为 LF"
+
+        $selfBytes = [IO.File]::ReadAllBytes($PSCommandPath)
+        $hasBom = ($selfBytes.Length -ge 3 -and $selfBytes[0] -eq 0xEF -and $selfBytes[1] -eq 0xBB -and $selfBytes[2] -eq 0xBF)
+        $tks = $null; $prsErr = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$tks, [ref]$prsErr) | Out-Null
+        Report-Check ($hasBom -and $prsErr.Count -eq 0) "orchestrate.ps1 具备 UTF-8 BOM 且语法无误" "以 UTF-8 with BOM 重新保存 .ai/scripts/orchestrate.ps1"
+
+        Invoke-QuietNative { git check-ignore -q docs/STATE.md } | Out-Null
+        $isIgnored = ($LASTEXITCODE -eq 0)
+        $trackedState = (Invoke-QuietNative { git ls-files docs/STATE.md })
+        Report-Check ($isIgnored -and [string]::IsNullOrWhiteSpace($trackedState)) "docs/STATE.md 已被 .gitignore 忽略且未受 Git 跟踪" "在 .gitignore 加入 docs/STATE.md 并执行 git rm --cached docs/STATE.md"
+
+        $curFile = Join-Path $RepoRoot "context\CURRENT.md"
+        $curOk = $false; $curCount = 0
+        if (Test-Path $curFile) {
+            $curCount = @(Get-Content $curFile -Encoding UTF8).Count
+            $curOk = ($curCount -le 100)
+        }
+        Report-Check $curOk "context/CURRENT.md 存在且未超 100 行 (当前 $curCount 行)" "精简 context/CURRENT.md 至 100 行以内"
+
+        $requiredPaths = @("AGENTS.md", "CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", ".cursor\rules\00-context.mdc", "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md")
+        $missing = @($requiredPaths | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
+        Report-Check ($missing.Count -eq 0) "多端入口指针与核心上下文文档齐全" ("缺失: " + ($missing -join ", "))
+
+        $gitUser = (Invoke-QuietNative { git config --get user.name })
+        $gitMail = (Invoke-QuietNative { git config --get user.email })
+        if ([string]::IsNullOrWhiteSpace($gitUser) -or [string]::IsNullOrWhiteSpace($gitMail)) {
+            Write-Host "  [WARN] Git user.name 或 user.email 未配置，首次提交前请先配置。" -ForegroundColor Yellow
+        } else {
+            Write-Host "  [INFO] Git 提交身份: $gitUser <$gitMail>" -ForegroundColor DarkCyan
+        }
+
+        if ($failures -gt 0) {
+            Write-Host "`n[DOCTOR FAILED] 发现 $failures 项异常，请按上方提示修复。`n" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "`n[DOCTOR PASS] 全部 6 项工程健康检查通过！`n" -ForegroundColor Green
     }
 
     "dispatch" {
@@ -496,6 +576,12 @@ $($rows -join "`n")
 
         # 信任边界：branch、whitelist、verify_cmd、title 一律以 main 上冻结的任务卡为准。
         # 沙盒任务卡由子会话持有写权限，只允许提供 handover 交接回执，防止配置被篡改绕过门禁。
+        $mainTaskRaw = Get-Content $mainTaskFile.FullName -Raw -Encoding UTF8
+        $wtTaskRaw   = Get-Content $wtTaskFile -Raw -Encoding UTF8
+        $wtHandoverSection = $null
+        if ($wtTaskRaw -match '(?s)(<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->)') {
+            $wtHandoverSection = $Matches[1]
+        }
         $mainDoc = Parse-TaskDoc -FilePath $mainTaskFile.FullName
         $wtDoc   = Parse-TaskDoc -FilePath $wtTaskFile
         $doc = $mainDoc
@@ -580,15 +666,17 @@ $($rows -join "`n")
             Write-Host "  [PASS] 主干集成冒烟通过！" -ForegroundColor Green
         }
 
-        # 步骤 6：移动式归档 + 自动更新 PROJECT_MAP + 自动解锁下一波次任务
+        # 步骤 6：移动式归档（仅保留 main 冻结正文 + 沙盒 HANDOVER 回执，防止归档文档被篡改） + 自动更新 PROJECT_MAP + 解锁下一波次
         Write-Host "[5/6] 正在移动归档任务文档、更新 PROJECT_MAP 并解锁后续波次..." -ForegroundColor Cyan
         $mergedTaskFile = Join-Path $TasksDir $mainTaskFile.Name
         if (Test-Path $mergedTaskFile) {
-            $rawMerged = Get-Content $mergedTaskFile -Raw -Encoding UTF8
-            $archivedRaw = $rawMerged -replace '(?m)^status:\s*[A-Z_]+', 'status: ARCHIVED'
+            $archivedRaw = $mainTaskRaw -replace '(?m)^status:\s*[A-Z_]+', 'status: ARCHIVED'
+            if ($wtHandoverSection -and ($archivedRaw -match '(?s)<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->')) {
+                $archivedRaw = [regex]::Replace($archivedRaw, '(?s)<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->', { param($m) $wtHandoverSection })
+            }
             $monthDir = Join-Path $ArchiveDir (Get-Date -Format "yyyy-MM")
             New-Item -ItemType Directory -Force -Path $monthDir | Out-Null
-            Set-Content -Path (Join-Path $monthDir $mainTaskFile.Name) -Value $archivedRaw -Encoding UTF8
+            [IO.File]::WriteAllText((Join-Path $monthDir $mainTaskFile.Name), $archivedRaw, (New-Object Text.UTF8Encoding($false)))
             Remove-Item -Path $mergedTaskFile -Force
         }
 

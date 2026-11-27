@@ -2,6 +2,14 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-11-27 | Agent: Antigravity | 全量 P0/P1 精修加固（防截断、表格锚点、归档防篡改、`doctor` 体检）
+- **改动摘要**：
+  - 将 `AGENTS.md` 瘦身并拆出按需手册 `docs/WORKFLOW_REF.md`，消除触及 24 KB 规则上限风险，并统一 `fix/*` 小 Bug 经轻量卡走 `collect` 门禁。
+  - 修复 `docs/PROJECT_MAP.md` 缺少表头与尾部追加错位问题（引入 `<!-- MAP-TABLE-START/END -->` 锚点）；清理 `docs/STATE.md` 旧版 V1/V2 遗留说明。
+  - 升级 `.ai/scripts/orchestrate.ps1`：新增第 6 个只读命令 `doctor`；修复 `collect` 归档任务卡改用 `main` 冻结原文 + 沙盒 `HANDOVER`；`Update-SessionLog` / `Update-ProjectMap` 统一无 BOM UTF-8。
+- **验证结果**：`doctor` 6 项通过、`sync`/`help` 正常、隔离沙盒覆盖新旧项目初始化及 `PROJECT_MAP` 插表与归档防篡改全通过。
+- **遗留 / 下一步**：等待用户提出首个业务需求，启动 `docs/01_INTENT.md` GrillMe 拷问。
+
 ## 2026-11-27 | Agent: Antigravity | 建立跨 Agent `context/` 体系与 5 段式汇报规范
 - **改动摘要**：
   - 新增 `context/CURRENT.md`、`context/DECISIONS.md`、`context/SESSION_LOG.md`、`context/ENV.md`，从 `.workbuddy/memory/2026-11-25.md` 迁移关键决策与坑点。
