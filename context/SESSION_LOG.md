@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-10 | Agent: WorkBuddy | 写入多会话并行开发规范至项目宪法
+- **改动摘要**：经 4 轮 GrillMe 拷问（含动手前大白话复述确认）后，在 `AGENTS.md` 新增第四节「多会话并行开发规范（全局强制）」，定义六项规矩：会话命名 `session-T<编号>-<任务目标>`、无冲突任务并行派发与冲突判定、版本号只认 main 主干（git tag 从 v1.0.0 起、每次合并自动递增）、巡检检测即自动合并、GrillMe 拷问与执行前复述、两份使用文档随开发产出。原收尾复盘章节顺延为第五节。同步刷新 `context/CURRENT.md`。
+- **验证结果**：`AGENTS.md` 由 7525 字节增至 9736 字节，仍在宪法 10 KB 上限内；无中文破折号；新章节完整。
+- **遗留 / 下一步**：本次按用户要求只写规范、不改调度脚本。并行拉起、自动打 tag、检测即自动合并三项机制尚未在 `orchestrate.ps1` 落地，待后续另立需求实现。
+
 ## 2026-11-27 | Agent: Antigravity | 新增 DeepSeek Harness (`dsh`) 与 OpenCode 入口
 - **改动摘要**：新增 `.dsh/rules/00-context.md`（DeepSeek Harness）与 `opencode.json`（OpenCode 自动注入 `context/CURRENT.md`），同步更新 `pre-commit`、`doctor` 与 `cross-agent-doc-loop` Skill（并挂载至 `.dsh/skills` 与 `.config/opencode/skills`）。
 - **验证结果**：`doctor` 全项通过，`pre-commit` 放行与隔离初始化测试通过。

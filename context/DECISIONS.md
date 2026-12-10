@@ -26,6 +26,11 @@
 - **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
 - **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
 
+## D-07：多会话并行的版本号单一来源与会话命名
+- **结论**：版本号只认 `main` 主干一处，任何会话严禁自行指定版本号或 git tag；采用 git tag 从 `v1.0.0` 起步，每次任务合并回 `main` 成功后由合并动作读取主干最高 tag 自动递增打新 tag。会话命名格式 `session-T<编号>-<任务目标>`，名称必须写清任务目标，编号与任务卡 `Txx` 一一对应。
+- **原因**：多个会话并发时若各自持有版本号，会出现「两个任务都从 v1 起步，各自做完都以为自己是 v2，合并时互相认不出对方版本」的丢失更新问题。把版本号收归主干单一事实来源，配合独立沙盒、白名单零重叠、开工先 `sync`、合并过六道门禁四层兜底，从根上消除版本互相忽略。
+- **状态**：规范已写入 `AGENTS.md` 第四节；脚本层自动打 tag 与自动合并机制尚未实现（本次用户明确只写规范）。
+
 ## D-06：`AGENTS.md` 规则瘦身、归档防篡改与 `fix/*` 通道统一
 - **结论**：`AGENTS.md` 精简保留核心红线/输出规范/角色流程（控制在 10 KB 内，远离 Antigravity `24,000` 字节单文件截断线），详细模板与调度表拆至 `docs/WORKFLOW_REF.md`；`collect` 归档任务卡始终取 `main` 冻结正文 + 沙盒 `HANDOVER` 回执；2 文件以内小 Bug 跳过 `01_INTENT`/`02_SPEC` 后仍走极简 `Txx` 任务卡与 `collect` 门禁。
 - **原因**：避免主规则触及 24 KB 截断线导致底部模板失效，修复 `merge --squash` 覆盖任务卡正文导致的归档污染，同时消除 `fix/*` 分支与 `pre-commit` 之间的合入矛盾。
