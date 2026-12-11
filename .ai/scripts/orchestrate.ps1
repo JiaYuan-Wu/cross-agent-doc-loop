@@ -15,7 +15,9 @@ param(
     [string]$Command = "help",
 
     [Parameter(Position = 1)]
-    [string]$TargetTaskId
+    [string]$TargetTaskId,
+
+    [switch]$NoAutoMerge
 )
 
 $ErrorActionPreference = "Stop"
@@ -124,6 +126,123 @@ function Parse-TaskDoc {
     $info.config   = Extract-JsonSection -Content $raw -StartTag "<!-- TASK-CONFIG-START -->" -EndTag "<!-- TASK-CONFIG-END -->"
     $info.handover = Extract-JsonSection -Content $raw -StartTag "<!-- HANDOVER-START -->"    -EndTag "<!-- HANDOVER-END -->"
     return [PSCustomObject]$info
+}
+
+# ---------- 自动并行分组：读 whitelist 与 depends_on，贪心分波 ----------
+# 规则：同波内白名单零重叠、且任务之间无 depends_on 依赖；否则排到后续波次。
+function Get-TaskFiles {
+    param($Doc)
+    $files = @()
+    if ($Doc.config -and $Doc.config.whitelist) {
+        foreach ($w in $Doc.config.whitelist) {
+            $norm = ($w.ToString() -replace '\\', '/') -replace '^\./', ''
+            $files += $norm.ToLower()
+        }
+    }
+    return $files
+}
+
+function Get-ParallelGroups {
+    param([array]$Docs)
+    $remaining = @($Docs)
+    $groups = @()
+    $doneIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    $guard = 0
+    while ($remaining.Count -gt 0 -and $guard -lt 100) {
+        $guard++
+        $current = @()
+        $currentFiles = New-Object 'System.Collections.Generic.HashSet[string]'
+        $nextRound = @()
+
+        foreach ($d in $remaining) {
+            # 依赖必须全部在前序波次完成，否则留到下一轮
+            $depsReady = $true
+            if ($d.config -and $d.config.depends_on) {
+                foreach ($dep in @($d.config.depends_on)) {
+                    if (-not $doneIds.Contains($dep.ToString().ToUpper())) {
+                        $depsReady = $false
+                        break
+                    }
+                }
+            }
+            if (-not $depsReady) {
+                $nextRound += $d
+                continue
+            }
+
+            # 白名单与当前波已占文件零重叠，有重叠则留到下一轮
+            $files = @(Get-TaskFiles -Doc $d)
+            $conflict = $false
+            foreach ($f in $files) {
+                if ($currentFiles.Contains($f)) {
+                    $conflict = $true
+                    break
+                }
+            }
+            if ($conflict) {
+                $nextRound += $d
+                continue
+            }
+
+            foreach ($f in $files) { [void]$currentFiles.Add($f) }
+            $current += $d
+        }
+
+        if ($current.Count -eq 0) {
+            # 无法推进：存在循环依赖或互相冲突，整批单列一组并告警，避免死循环
+            $current = $remaining
+            $remaining = @()
+            $nextRound = @()
+            Write-Host "[WARN] 任务存在循环依赖或互相冲突，同组串行执行: $(($current | ForEach-Object { $_.task_id }) -join ', ')" -ForegroundColor Yellow
+        }
+
+        $groups += ,@($current)
+        foreach ($d in $current) { [void]$doneIds.Add($d.task_id.ToUpper()) }
+        $remaining = @($nextRound)
+    }
+    return ,$groups
+}
+
+# ---------- 自动版本 tag：版本号只认 main 主干，合并成功后 patch 自动加一 ----------
+# 从仓库最高 vX.Y.Z 递增，返回新 tag 名；无历史 tag 时用 v1.0.1 起步（v1.0.0 为宪法基线）
+function Get-NextVersionTag {
+    $tags = @(Invoke-QuietNative { git tag -l "v*" })
+    $major = 1; $minor = 0; $patch = 0
+    foreach ($t in $tags) {
+        $tv = "$t".Trim()
+        if ($tv -match '^v(\d+)\.(\d+)\.(\d+)$') {
+            $a = [int]$Matches[1]; $b = [int]$Matches[2]; $c = [int]$Matches[3]
+            if (($a -gt $major) -or ($a -eq $major -and $b -gt $minor) -or ($a -eq $major -and $b -eq $minor -and $c -gt $patch)) {
+                $major = $a; $minor = $b; $patch = $c
+            }
+        }
+    }
+    return "v$major.$minor.$($patch + 1)"
+}
+
+function New-VersionTag {
+    param([string]$TaskId)
+    $nextTag = Get-NextVersionTag
+    git tag -a $nextTag -m "auto: $TaskId 门禁通过合并后自动递增版本"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[WARN] 自动打版本 tag $nextTag 失败，请手动检查。" -ForegroundColor Yellow
+        return
+    }
+    Write-Host "  [TAG] 主干版本已递增至 $nextTag" -ForegroundColor Green
+}
+
+# ---------- 自动合并：sync 巡检发现 READY_FOR_MERGE 时自动跑 collect ----------
+# 通过 -NoAutoMerge 开关阻断 collect 末尾 sync 的递归回环
+function Invoke-AutoMergeReady {
+    param([array]$ReadyIds)
+    foreach ($rid in $ReadyIds) {
+        Write-Host "[AUTO-MERGE] 检测到任务 $rid 已完成验证，自动执行门禁合并..." -ForegroundColor Magenta
+        & $PSCommandPath collect $rid -NoAutoMerge
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[AUTO-MERGE] 任务 $rid 自动合并未通过门禁或被打断，停止后续自动合并。" -ForegroundColor Yellow
+            return
+        }
+    }
 }
 
 function Init-WorktreeEnv {
@@ -382,7 +501,8 @@ switch ($Command) {
         }
         New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
 
-        $dispatched = @()
+        # 收集全部 READY 任务卡，残缺卡跳过
+        $readyDocs = @()
         Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
             $doc = Parse-TaskDoc -FilePath $_.FullName
             if ([string]::IsNullOrWhiteSpace($doc.task_id) -or [string]::IsNullOrWhiteSpace($doc.branch)) {
@@ -390,50 +510,67 @@ switch ($Command) {
                 return
             }
             if ($doc.status -ne "READY") { return }
-
-            $id     = $doc.task_id.ToUpper()
-            $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
-            $branch = $doc.branch
-
-            if (-not (Test-Path $wtPath)) {
-                Write-Host "[DISPATCH] 创建并发沙盒 $id -> $wtPath ($branch)" -ForegroundColor Cyan
-                git worktree add -b $branch $wtPath main
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Host "[ERROR] 创建 Worktree 失败，请检查 main 分支或重名分支。" -ForegroundColor Red
-                    exit 1
-                }
-            } else {
-                Write-Host "[SKIP] 沙盒已存在: $wtPath" -ForegroundColor Yellow
-            }
-
-            Init-WorktreeEnv -WtPath $wtPath
-
-            $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md、docs/tasks/$($doc.file_name) 并只读参考 context/DECISIONS.md 与 context/ENV.md（严禁修改 context/），独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块（如有坑点或跨会话交接建议请填在 context_notes）并提交到当前分支。"
-            $dispatched += [PSCustomObject]@{ Id = $id; Title = $doc.title; WtPath = $wtPath; Prompt = $prompt }
-
-            if (-not [string]::IsNullOrWhiteSpace($HeadlessAgentCmd)) {
-                $logFile = Join-Path $LogsDir "$id.log"
-                $escapedPrompt = $prompt -replace '"', '\"'
-                $runCmd = $HeadlessAgentCmd.Replace("{PROMPT}", $escapedPrompt)
-                Write-Host "  [AUTO] 后台拉起无头子会话 (日志: .ai/logs/$id.log)..." -ForegroundColor Green
-                Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$wtPath'; $runCmd 2>&1 | Tee-Object -FilePath '$logFile'"
-            }
+            $readyDocs += $doc
         }
 
-        if ($dispatched.Count -eq 0) {
+        if ($readyDocs.Count -eq 0) {
             Write-Host "[INFO] 当前没有状态为 READY 的待派发任务。" -ForegroundColor Yellow
             exit 0
         }
 
+        # 自动冲突分组：按白名单重叠与 depends_on 依赖算出可并行的波次
+        $waveGroups = Get-ParallelGroups -Docs $readyDocs
+        Write-Host "[GROUP] 自动冲突分析完成，共 $($waveGroups.Count) 个波次（同波次内无文件重叠、无依赖，可并行）`n" -ForegroundColor Magenta
+
+        $dispatched = @()
+        $waveNo = 0
+        foreach ($group in $waveGroups) {
+            $waveNo++
+            $groupItems = @($group)
+            Write-Host "---------- 第 $waveNo 波（并行 $($groupItems.Count) 个任务）----------" -ForegroundColor Magenta
+            foreach ($doc in $groupItems) {
+                $id     = $doc.task_id.ToUpper()
+                $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+                $branch = $doc.branch
+
+                if (-not (Test-Path $wtPath)) {
+                    Write-Host "[DISPATCH] 创建并发沙盒 $id -> $wtPath ($branch)" -ForegroundColor Cyan
+                    git worktree add -b $branch $wtPath main
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "[ERROR] 创建 Worktree 失败，请检查 main 分支或重名分支。" -ForegroundColor Red
+                        exit 1
+                    }
+                } else {
+                    Write-Host "[SKIP] 沙盒已存在: $wtPath" -ForegroundColor Yellow
+                }
+
+                Init-WorktreeEnv -WtPath $wtPath
+
+                $sessionName = "$id-$($doc.title)"
+                $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md、docs/tasks/$($doc.file_name) 并只读参考 context/DECISIONS.md 与 context/ENV.md（严禁修改 context/），独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块（如有坑点或跨会话交接建议请填在 context_notes）并提交到当前分支。"
+                $dispatched += [PSCustomObject]@{ Id = $id; Session = $sessionName; Wave = $waveNo; Title = $doc.title; WtPath = $wtPath; Prompt = $prompt }
+
+                if (-not [string]::IsNullOrWhiteSpace($HeadlessAgentCmd)) {
+                    $logFile = Join-Path $LogsDir "$id.log"
+                    $escapedPrompt = $prompt -replace '"', '\"'
+                    $runCmd = $HeadlessAgentCmd.Replace("{PROMPT}", $escapedPrompt)
+                    Write-Host "  [AUTO] 后台拉起无头子会话 (日志: .ai/logs/$id.log)..." -ForegroundColor Green
+                    Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$wtPath'; $runCmd 2>&1 | Tee-Object -FilePath '$logFile'"
+                }
+            }
+        }
+
         Write-Host "`n==========================================================================" -ForegroundColor Green
-        Write-Host " 已就绪 $($dispatched.Count) 个并发 Worktree 沙盒（依赖环境已自动映射）" -ForegroundColor Green
+        Write-Host " 已就绪 $($dispatched.Count) 个并发 Worktree 沙盒，分 $($waveGroups.Count) 波派发" -ForegroundColor Green
+        Write-Host " 分发方式：在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行" -ForegroundColor Green
         Write-Host "==========================================================================" -ForegroundColor Green
         foreach ($d in $dispatched) {
-            Write-Host "`n>>> [$($d.Id)] $($d.Title)" -ForegroundColor Cyan
+            Write-Host "`n>>> 第 $($d.Wave) 波 | 会话名: $($d.Session)" -ForegroundColor Cyan
+            Write-Host "    任务    : [$($d.Id)] $($d.Title)"
             Write-Host "    工作目录 : $($d.WtPath)"
             Write-Host "    一键口令 : $($d.Prompt)" -ForegroundColor Yellow
         }
-        Write-Host "`n提示：随时运行 '$RunPrefix sync' 自动巡检进度与卡死告警。`n"
+        Write-Host "`n提示：随时运行 '$RunPrefix sync' 自动巡检进度、卡死告警，并在任务完成后自动合并。`n"
     }
 
     "sync" {
@@ -537,6 +674,19 @@ $($rows -join "`n")
         }
 
         Write-Host "`n[SYNC DONE] 已局部刷新 docs/STATE.md" -ForegroundColor Green
+
+        # 自动合并：非递归调用时，对已 READY_FOR_MERGE 的任务自动跑门禁并合回 main
+        if (-not $NoAutoMerge -and $readyMerge.Count -gt 0) {
+            $onMain = ((Invoke-QuietNative { git rev-parse --abbrev-ref HEAD }).Trim()) -eq "main"
+            $isClean = [string]::IsNullOrWhiteSpace((git status --porcelain))
+            if ($onMain -and $isClean) {
+                Write-Host "[AUTO] sync 巡检发现 $($readyMerge.Count) 个待合并任务，开始自动合并..." -ForegroundColor Magenta
+                Invoke-AutoMergeReady -ReadyIds $readyMerge
+            } else {
+                Write-Host "[AUTO-SKIP] 主仓库不在 main 或存在未提交改动，跳过自动合并。请先处理干净后再运行 sync。" -ForegroundColor Yellow
+            }
+        }
+
         Write-Host "[NEXT] $nextCmd`n" -ForegroundColor Yellow
     }
 
@@ -714,11 +864,14 @@ $($rows -join "`n")
             Remove-Item $allowlistFile -ErrorAction SilentlyContinue
         }
 
+        # 提交成功后自动递增主干版本 tag（版本号只认 main，会话不自定版本）
+        New-VersionTag -TaskId $id
+
         Write-Host "[6/6] 正在安全卸载依赖联接并清理沙盒与临时分支..." -ForegroundColor Cyan
         Remove-WorktreeSafely -WtPath $wtPath
         git branch -D $branch
 
-        & $PSCommandPath sync
+        & $PSCommandPath sync -NoAutoMerge
         Write-Host "[DONE] 任务 $id 全流程闭环交付完成！" -ForegroundColor Green
         if ($unlocked.Count -gt 0) {
             Write-Host "[AUTO-UNLOCK] 已自动解锁下一波次任务: $($unlocked -join ', ')，可直接运行 dispatch 继续！`n" -ForegroundColor Yellow
@@ -739,6 +892,6 @@ $($rows -join "`n")
         $branches = @(git branch --list "feat/$id" "feat/$id-*") | ForEach-Object { $_.Trim().TrimStart('*').Trim() } | Where-Object { $_ -ne "" }
         foreach ($b in $branches) { git branch -D $b }
         Write-Host "[DONE] 任务 $id 沙盒与分支已安全清理。`n" -ForegroundColor Green
-        & $PSCommandPath sync
+        & $PSCommandPath sync -NoAutoMerge
     }
 }

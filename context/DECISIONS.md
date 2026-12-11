@@ -26,6 +26,13 @@
 - **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
 - **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
 
+## D-08：并行机制的脚本落地方案（自动分波、自动合并、自动打 tag）
+- **结论**：`dispatch` 用贪心分波算法（白名单零重叠 + `depends_on` 满足）自动算并行波次；`sync` 巡检发现 `READY_FOR_MERGE` 且主仓库干净时自动 `collect`；`collect` 提交成功后按主干最高 tag 的 patch 加一打版本 tag。分发形态为在当前智能体项目下为每个任务新建任务对话。
+- **细节约束**：
+  - `collect` 与 `drop` 末尾的 `sync` 必须带 `-NoAutoMerge`，否则 `sync` 自动合并会与 `collect` 形成递归回环。
+  - PowerShell 返回数组时禁止对已用 `return $array` 的函数结果再套 `@()`，否则多一层嵌套会让遍历退化；`Get-ParallelGroups` 用 `return ,$groups` 保留波次结构，调用处直接赋值不再 `@()`。
+  - 循环依赖分支必须同时清空 `$nextRound`，否则会产出重复波次导致重复建沙盒。
+
 ## D-07：多会话并行的版本号单一来源与会话命名
 - **结论**：版本号只认 `main` 主干一处，任何会话严禁自行指定版本号或 git tag；采用 git tag 从 `v1.0.0` 起步，每次任务合并回 `main` 成功后由合并动作读取主干最高 tag 自动递增打新 tag。会话命名格式 `T<编号>-<任务目标>`，名称必须写清任务目标，编号与任务卡 `Txx` 一一对应。
 - **原因**：多个会话并发时若各自持有版本号，会出现「两个任务都从 v1 起步，各自做完都以为自己是 v2，合并时互相认不出对方版本」的丢失更新问题。把版本号收归主干单一事实来源，配合独立沙盒、白名单零重叠、开工先 `sync`、合并过六道门禁四层兜底，从根上消除版本互相忽略。

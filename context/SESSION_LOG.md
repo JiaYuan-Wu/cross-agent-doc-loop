@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-11 | Agent: WorkBuddy | 并行机制落地到调度脚本
+- **改动摘要**：经 GrillMe 拷问与大白话复述确认后，改造 `orchestrate.ps1` 落地三项机制。① 新增 `Get-TaskFiles`/`Get-ParallelGroups`，`dispatch` 按白名单重叠与 `depends_on` 贪心分波，同波并行建沙盒并输出 `T<编号>-<任务目标>` 会话名；② `sync` 巡检发现 `READY_FOR_MERGE` 且主仓库干净时自动 `collect`，`collect`/`drop` 末尾 `sync` 带 `-NoAutoMerge` 防递归；③ `collect` 提交成功后 `New-VersionTag` 取主干最高 tag 的 patch 加一。新增 `NoAutoMerge` 开关与 `Invoke-AutoMergeReady`。同步更新 `docs/WORKFLOW_REF.md` 命令表与健壮性约定。
+- **验证结果**：脚本 UTF-8 BOM 与语法通过；分组算法自检（T01/T02 重叠错波、T03 依赖 T01 错波、循环依赖告警不重复不死循环）；tag 递增在隔离仓库验证混排取最高 v2.3.4→v2.3.5；help/sync/dispatch/doctor 退出码均 0。按用户要求只验逻辑，未造真实任务端到端。版本升至 v1.0.2。
+- **遗留 / 下一步**：尚未用真实任务卡端到端验证 dispatch→自动合并→collect 全流程；`README.md` 与 `docs/小白操作手册.md` 待随开发产出。
+
 ## 2026-12-11 | Agent: WorkBuddy | 会话命名格式精简与版本升级
 - **改动摘要**：按用户要求，会话命名格式由 `session-T<编号>-<任务目标>` 精简为 `T<编号>-<任务目标>`（去掉 `session-` 前缀），示例同步改为 `T01-并行派发引擎`、`T02-小白操作手册`。同步更新 `AGENTS.md` 第四节与 `context/DECISIONS.md` D-07。版本 tag 由 `v1.0.0` 升至 `v1.0.1`。
 - **验证结果**：命名格式在规范源头与决策账本两处一致，无残留旧格式。

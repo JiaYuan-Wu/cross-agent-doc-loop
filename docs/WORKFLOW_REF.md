@@ -86,9 +86,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印六个命令的简明用法 | 无 |
 | `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 6 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、入口与 `CURRENT.md`） | 无 |
-| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，创建 `../<repo>-wt-<Txx>` 沙盒与分支，映射依赖与测试环境并打印一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，任务卡写好 `task_id` 与 `branch` |
-| `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD` | 无 |
-| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> 清理沙盒与分支 -> 重跑 `sync` | 主仓库在 `main` 且干净，沙盒无未提交改动 |
+| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，任务卡写好 `task_id` 与 `branch` |
+| `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
+| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **自动递增主干版本 tag** -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
 | `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 确认后解除 Junction 映射并销毁指定任务沙盒与临时分支，完成后自动 `sync` | 执行后需输入 `y` 确认 |
 
 ### 3. `collect` 的六道门禁
@@ -124,3 +124,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - `sync` 先用 `git show-ref` 校验分支存在；外部命令统一走 `Invoke-QuietNative` 防止 PowerShell 5.1 `Stop` 模式因 stderr 误炸停。
 - `.gitattributes` 锁定 `.ai/hooks/pre-commit` 为 `eol=lf`。
 - `Update-ProjectMap` 通过 `<!-- MAP-TABLE-START -->` / `<!-- MAP-TABLE-END -->` 锚点局部更新表格，单元格统一单反斜杠转义竖线并压平换行。
+- **自动冲突分组**：`dispatch` 调用 `Get-ParallelGroups`，贪心分波。同波内白名单文件零重叠且无相互 `depends_on` 依赖，可并行；冲突或依赖未满足的排到后续波次。检测到循环依赖时整批串行并告警，不会死循环。
+- **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
+- **自动版本 tag**：`collect` 提交成功后调用 `New-VersionTag`，取主干最高 `vX.Y.Z` 的 patch 加一（当前基线 `v1.0.0`），只由 `main` 的合并动作产生，会话不自定版本。
+- **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
