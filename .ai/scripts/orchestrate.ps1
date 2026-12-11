@@ -408,8 +408,8 @@ function Update-SessionLog {
 switch ($Command) {
     "help" {
         Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
-        Write-Host "  doctor          只读体检 6 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口）"
-        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话"
+        Write-Host "  doctor          只读体检 7 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研）"
+        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话（含调研门禁）"
         Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md"
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 自动解锁下波"
         Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支`n"
@@ -463,10 +463,20 @@ switch ($Command) {
         $requiredPaths = @(
             "AGENTS.md", "CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", "opencode.json",
             ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md",
-            "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md"
+            "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md",
+            "docs\03_RESEARCH.md", ".ai\skills\INDEX.md"
         )
         $missing = @($requiredPaths | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
         Report-Check ($missing.Count -eq 0) "多端入口指针与核心上下文文档齐全" ("缺失: " + ($missing -join ", "))
+
+        # 调研冻结区：存在且至少一节课题已给出「选用」结论（AGENTS.md 红线 7 的物理支撑）
+        $researchDoc = Join-Path $RepoRoot "docs\03_RESEARCH.md"
+        $researchOk = $false
+        if (Test-Path $researchDoc) {
+            $researchBody = Get-Content $researchDoc -Raw -Encoding UTF8
+            $researchOk = ($researchBody -match '(?m)^##\s+RC-\d+') -and ($researchBody -match '\*\*选用[：:]')
+        }
+        Report-Check $researchOk "docs/03_RESEARCH.md 含 RC 课题与取舍结论" "按模板补一节 RC 课题，并写出「**选用：<方案> <版本>**」及三条理由"
 
         $gitUser = (Invoke-QuietNative { git config --get user.name })
         $gitMail = (Invoke-QuietNative { git config --get user.email })
@@ -480,7 +490,7 @@ switch ($Command) {
             Write-Host "`n[DOCTOR FAILED] 发现 $failures 项异常，请按上方提示修复。`n" -ForegroundColor Red
             exit 1
         }
-        Write-Host "`n[DOCTOR PASS] 全部 6 项工程健康检查通过！`n" -ForegroundColor Green
+        Write-Host "`n[DOCTOR PASS] 全部 7 项工程健康检查通过！`n" -ForegroundColor Green
     }
 
     "dispatch" {
@@ -501,6 +511,15 @@ switch ($Command) {
         }
         New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
 
+        # 调研门禁：非 fix/* 任务必须挂接 docs/03_RESEARCH.md 中已冻结的 RC 编号
+        # 依据 AGENTS.md 红线 7：非业务能力必须复用，调研未冻结禁止派发
+        $researchFile = Join-Path $RepoRoot "docs\03_RESEARCH.md"
+        $researchRaw = ""
+        if (Test-Path $researchFile) {
+            $researchRaw = Get-Content $researchFile -Raw -Encoding UTF8
+        }
+        $researchGaps = @()
+
         # 收集全部 READY 任务卡，残缺卡跳过
         $readyDocs = @()
         Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
@@ -510,7 +529,30 @@ switch ($Command) {
                 return
             }
             if ($doc.status -ne "READY") { return }
+
+            # 调研门禁校验：fix/* 快速通道与显式 N/A 豁免
+            $rid = ""
+            if ($doc.config) { $rid = "$($doc.config.research_id)".Trim() }
+            $isFixBranch = ("$($doc.branch)" -like "fix/*")
+            if (-not $isFixBranch -and $rid -ne "N/A") {
+                if ([string]::IsNullOrWhiteSpace($rid)) {
+                    $researchGaps += "[$($doc.task_id)] $($doc.file_name) 未填写 research_id"
+                } elseif ($researchRaw -notmatch [regex]::Escape($rid)) {
+                    $researchGaps += "[$($doc.task_id)] $rid 未在 docs/03_RESEARCH.md 中找到"
+                }
+            }
+
             $readyDocs += $doc
+        }
+
+        if ($researchGaps.Count -gt 0) {
+            Write-Host "`n[BLOCKED] 调研门禁未通过，以下任务禁止派发：" -ForegroundColor Red
+            foreach ($g in $researchGaps) { Write-Host "  - $g" -ForegroundColor Red }
+            Write-Host "`n 修复方式：" -ForegroundColor Yellow
+            Write-Host "  1. 先在 docs/03_RESEARCH.md 补一节 RC 课题，含 2 到 3 个候选的 8 维对比与「选用」结论；" -ForegroundColor Yellow
+            Write-Host "  2. 再在任务卡 TASK-CONFIG JSON 中填 ""research_id"": ""RC-xx""；" -ForegroundColor Yellow
+            Write-Host "  3. 纯业务逻辑任务填 ""N/A""，fix/* 快速通道可留空。" -ForegroundColor Yellow
+            exit 1
         }
 
         if ($readyDocs.Count -eq 0) {

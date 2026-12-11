@@ -26,6 +26,16 @@
 - **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
 - **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
 
+## D-09：流程分层加载（技能库）与开源调研硬门禁
+- **结论**：执行细节从 `AGENTS.md` 拆到 `.ai/skills/`，采用「目录 + `SKILL.md` + YAML `description` 触发条件 + `INDEX.md` 索引」的结构（借鉴 `obra/superpowers`，MIT）；同时新增 `docs/03_RESEARCH.md` 作为调研冻结区，由 `dispatch` 与 `doctor` 双重校验。
+- **原因**：`AGENTS.md` 持续加条款会逼近 24 KB 截断上限，一旦截断所有 Agent 都读不到后半段规则。按需加载让主宪法只保留红线，细节在命中触发条件时才读全文。调研门禁的动因是「非业务通用能力被手搓」，这类返工无法靠提醒解决，只能靠脚本物理拦截。
+- **三方对比依据（RC-01）**：`obra/superpowers`（336,173 Star / MIT / 当日活跃）仅借鉴技能结构；`github/spec-kit`（155,055 Star / MIT / 需 Python 3.11 + PowerShell 7）仅借鉴阶段产物固化；`multica-ai/andrej-karpathy-skills`（原 `forrestchang`，239,996 Star / **无 License** / 2026-04-20 后无更新）仅吸收其四条行为约束，不复制原文。三者均不整体安装，原因是宿主绑定与运行环境冲突。
+- **细节约束**：
+  - `dispatch` 门禁三种豁免：`branch` 为 `fix/*`、`research_id` 显式填 `"N/A"`、任务卡 `status` 非 `READY`。
+  - `research_id` 命中判定用 `[regex]::Escape` 转义后做子串匹配，避免编号中的特殊字符破坏正则。
+  - `doctor` 第 7 项判定式为「存在 `## RC-\d+` 标题」且「存在 `**选用：**` 结论」，两项同时成立才 PASS。
+  - 技能库缺口记录在 `.ai/logs/skill-gap.log`，该目录已被 `.gitignore` 忽略，不进主干。
+
 ## D-08：并行机制的脚本落地方案（自动分波、自动合并、自动打 tag）
 - **结论**：`dispatch` 用贪心分波算法（白名单零重叠 + `depends_on` 满足）自动算并行波次；`sync` 巡检发现 `READY_FOR_MERGE` 且主仓库干净时自动 `collect`；`collect` 提交成功后按主干最高 tag 的 patch 加一打版本 tag。分发形态为在当前智能体项目下为每个任务新建任务对话。
 - **细节约束**：

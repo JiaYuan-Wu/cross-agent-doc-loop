@@ -32,10 +32,13 @@ branch: feat/T01-slug
     "src/example/module.py",
     "tests/test_module.py"
   ],
-  "verify_cmd": "pytest tests/test_module.py"
+  "verify_cmd": "pytest tests/test_module.py",
+  "research_id": "RC-01"
 }
 ```
 <!-- TASK-CONFIG-END -->
+
+`research_id` 取值规则：指向 `docs/03_RESEARCH.md` 中已冻结的 `RC-xx`；纯业务逻辑任务填 `"N/A"`；`fix/*` 快速通道可留空。`dispatch` 会校验该编号能否在调研报告中命中，命中失败直接 `BLOCKED`。
 
 ## 3. 交付形式与必过测试案例
 - **对外接口/命令**：`<精确签名或 CLI 用法>`
@@ -85,8 +88,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印六个命令的简明用法 | 无 |
-| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 6 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、入口与 `CURRENT.md`） | 无 |
-| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，任务卡写好 `task_id` 与 `branch` |
+| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 7 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口与 `03_RESEARCH.md` 调研冻结区） | 无 |
+| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，先过调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，任务卡写好 `task_id`、`branch` 与 `research_id` |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **自动递增主干版本 tag** -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
 | `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 确认后解除 Junction 映射并销毁指定任务沙盒与临时分支，完成后自动 `sync` | 执行后需输入 `y` 确认 |
@@ -117,7 +120,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `$StallMinutes` | `10` | `RUNNING` 日志超过该分钟数无更新则标记 `STALLED` |
 
 ### 5. `fix/*` 小 Bug 快速通道规则
-2 文件以内小 Bug 可跳过 `01_INTENT.md` 与 `02_SPEC.md` 的拷问和调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。
+2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务卡的 `research_id` 可留空，调研门禁自动豁免。
 
 ### 6. 健壮性约定
 - 归档区历史同号任务会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除，防止跨迭代复用 `T01` 时提前解锁下游。
@@ -128,3 +131,43 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
 - **自动版本 tag**：`collect` 提交成功后调用 `New-VersionTag`，取主干最高 `vX.Y.Z` 的 patch 加一（当前基线 `v1.0.0`），只由 `main` 的合并动作产生，会话不自定版本。
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
+
+---
+
+## 三、 开源调研规范速查（`docs/03_RESEARCH.md`）
+
+> 完整执行标准见 [.ai/skills/research-open-source/SKILL.md](../.ai/skills/research-open-source/SKILL.md)，本节省略细节只做速查。
+
+### 1. 能力三分类（动手搜之前先分栏）
+
+| 分类 | 判定标准 | 处理 |
+| :--- | :--- | :--- |
+| 业务核心 | 换一家公司必须重写 | 自研，不调研 |
+| 非业务通用 | 换任何项目都要用，社区已有成熟实现 | 必须复用，禁止手搓 |
+| 边界模糊 | 通用部分 + 业务定制部分 | 复用库 + 写薄适配层 |
+
+### 2. 调研深度
+
+| 级别 | 场景 | 产物 |
+| :--- | :--- | :--- |
+| S | 官方已明确推荐，无备选争议 | 一段话结论 + 链接 |
+| M | 存在 2 个以上可选实现（默认） | 8 维对比表 + 取舍结论 |
+| L | 高风险集成（协议、迁移、性能） | 对比表 + 最小原型验证 |
+
+### 3. 8 维评分表
+
+`维护活跃度` / `社区证据` / `License` / `依赖与体积` / `集成成本` / `平台兼容（Windows + PowerShell 5.1）` / `锁定风险` / `安全与权限`。
+
+候选必须 2 到 3 个，且至少 1 个是官方或事实标准，至少 1 个是轻量替代。
+
+### 4. 门禁联动
+
+1. `doctor` 第 7 项校验 `docs/03_RESEARCH.md` 存在且至少一节含「**选用：**」结论。
+2. `dispatch` 校验任务卡 `research_id` 能在此文件命中，否则整批 `BLOCKED` 并提示修复方式。
+3. 调研报告只写结论与依据，禁止粘贴大段源码。
+
+### 5. 三条最容易踩的坑
+
+1. 自己手写 `ini` 解析、重试退避、日志轮转这类通用能力，标准库或成熟库早已覆盖。
+2. 只列 1 个候选就宣布「就用它」，把偏好包装成调研。
+3. 候选没有写 License。GPL / AGPL 有传染风险，闭源项目直接使用会产生合规问题。

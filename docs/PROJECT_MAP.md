@@ -10,8 +10,10 @@
 | `AGENTS.md` / 多端入口指针 | 全局工程宪法与多 Agent 统一入口（国际+国内主流：`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`） | 已建立 |
 | `context/` | 跨 Agent 实时上下文（`CURRENT.md`、`DECISIONS.md`、`SESSION_LOG.md`、`ENV.md`） | 已建立 |
 | `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检一体化引擎 | 已建立 |
+| `.ai/skills/` | 流程技能库（按需加载层）：`INDEX.md` 索引 + 4 个 `SKILL.md`，承载开源调研、GrillMe 拷问、任务拆卡、完成前验证的执行细节 | 已建立 |
 | `.ai/hooks/pre-commit` | 防止向 `main` 直接提交业务代码与密钥文件 | 已建立 |
-| `.ai/logs/` | 并发子会话运行日志，已加入 `.gitignore` | 自动维护 |
+| `.ai/logs/` | 并发子会话运行日志与技能缺口记录，已加入 `.gitignore` | 自动维护 |
+| `docs/03_RESEARCH.md` | 开源调研冻结区，M / L 级需求必须先落 `RC-xx` 课题（2 到 3 个候选对比 + 取舍结论）才能拆卡 | 已建立 |
 | `docs/` | 项目需求、契约、按需参考与任务流转总线（Docs BlackBoard） | 自动维护 |
 
 ## 二、模块与接口登记表
@@ -26,4 +28,5 @@
 
 - 主分支 `main` 只存 `docs/`、`context/`、`.ai/`、`AGENTS.md` 与入口指针，业务代码必须走隔离 Worktree 分支经 `collect` 合并。
 - 任务的白名单、校验命令以 `main` 上冻结的 `docs/tasks/Txx-*.md` 中 `TASK-CONFIG` JSON 为准。
+- 非业务核心能力（工具类、协议、算法、集成）必须先调研并冻结 `RC-xx`，`dispatch` 会校验任务卡 `research_id` 能否在 `docs/03_RESEARCH.md` 命中。
 - 交接状态以 `HANDOVER` JSON 为准，脚本直接反序列化，禁止破坏其 JSON 语法。

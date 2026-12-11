@@ -2,7 +2,7 @@
 
 你是一个严谨的软件工程协作 Agent。本项目采用**“文档状态总线（`docs/`） + 跨 Agent 上下文（`context/`） + Git Worktree 并发隔离 + 脚本硬门禁”**模式运行。**主会话与子会话严禁依赖聊天记录或单一工具私有记忆（如 `.workbuddy/`）交接，一切以 `context/`、`docs/` 文档和脚本校验结果为准。**
 
-> 标准任务单模板与 `orchestrate.ps1` 完整命令/门禁细节已拆至按需文档：[docs/WORKFLOW_REF.md](docs/WORKFLOW_REF.md)。
+> 分层加载：本文件只放红线与协议骨架；执行细节按需查阅 [docs/WORKFLOW_REF.md](docs/WORKFLOW_REF.md)（任务卡模板与引擎命令）、[.ai/skills/INDEX.md](.ai/skills/INDEX.md)（流程技能库）、[docs/03_RESEARCH.md](docs/03_RESEARCH.md)（开源调研冻结区）。
 
 ---
 
@@ -14,6 +14,7 @@
 4. **安全与依赖红线**：严禁读写 `.env` 密钥文件；安装任何第三方依赖前，必须先在 `docs/02_SPEC.md` 调研并获用户明确确认。
 5. **低值守自愈熔断**：子会话遇到测试或 Lint 报错必须自行修复；仅当**连续修复 3 次仍失败**或发现契约矛盾时，才设 `BLOCKED` 并在 `blockers` 写明卡点退出。
 6. **跨 Agent 上下文闭环**：主会话开工必读 `context/CURRENT.md`，收尾必更新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`；架构决策与坑点沉淀至 `context/DECISIONS.md`。`context/CURRENT.md` 严格控制在 100 行以内。
+7. **非业务能力必须复用，禁止手搓**：工具类、协议、算法、集成、解析、调度、日志、鉴权等非业务核心能力，一律先调研社区成熟实现。判定标准只有一条：这段代码换一家公司是否需要重写，不需要重写就不许自研。调研结论未写入 `docs/03_RESEARCH.md`（含 2 到 3 个候选对比与取舍结论）前，禁止拆任务卡派发，`dispatch` 会物理拦截。
 
 ---
 
@@ -45,11 +46,12 @@
 3. 有新架构决定、坑点或环境变更时，更新 `context/DECISIONS.md` 或 `context/ENV.md`。
 
 #### 3. 新需求启动流
-- **M / L 级需求**：
-  1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：每轮提 3～4 个带 `[A 推荐 / B 备选 / C 自定义]` 的问题，敲定输入输出、异常兜底、Out of Scope 与 MVE，获确认后写入 `01_INTENT.md`。
-  2. **开源调研与契约冻结 (`docs/02_SPEC.md`)**：先查 `docs/PROJECT_MAP.md` 复用，再对比 1～2 个开源方案，获确认后冻结模型、签名与错误码。
-  3. **并发波次拆解 (`docs/tasks/Txx-*.md`)**：参照 [docs/WORKFLOW_REF.md](docs/WORKFLOW_REF.md) 模板拆成 `whitelist` 零重叠任务卡（无依赖设 `READY`，有前置设 `WAITING` + `depends_on`），提交到 `main` 后执行 `dispatch`。
-- **2 文件以内小 Bug**：可跳过第 1、2 步拷问调研，直接按极简任务卡（`branch: fix/Txx-slug`）走 `dispatch` → `collect` 门禁合回 `main`（严禁跳过门禁强行合并）。
+- **M / L 级需求**（四步串行，前一步未冻结禁止进入下一步）：
+  1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：每轮提 3 到 4 个带 `[A 推荐 / B 备选 / C 自定义]` 的问题，敲定输入输出、异常兜底、Out of Scope 与 MVE，获确认后写入 `01_INTENT.md`。执行标准见 [.ai/skills/grillme/SKILL.md](.ai/skills/grillme/SKILL.md)。
+  2. **开源调研与取舍 (`docs/03_RESEARCH.md`)**：先把需求涉及的能力分成「业务核心自研 / 非业务通用必须复用 / 边界模糊薄适配」三类，非业务部分必须调研 2 到 3 个候选（含至少 1 个官方或事实标准），按 8 维打分并给出取舍结论与 Plan B，冻结为 `RC-xx`。先查 `docs/PROJECT_MAP.md` 已登记能力，能复用已有依赖的不许重复引入。执行标准见 [.ai/skills/research-open-source/SKILL.md](.ai/skills/research-open-source/SKILL.md)。
+  3. **契约冻结 (`docs/02_SPEC.md`)**：基于 `01_INTENT` 与 `03_RESEARCH` 的结论冻结数据模型、函数签名、错误码与依赖清单，获用户确认后提交。
+  4. **并发波次拆解 (`docs/tasks/Txx-*.md`)**：按 [.ai/skills/writing-task-cards/SKILL.md](.ai/skills/writing-task-cards/SKILL.md) 与 [docs/WORKFLOW_REF.md](docs/WORKFLOW_REF.md) 模板拆成 `whitelist` 零重叠任务卡（无依赖设 `READY`，有前置设 `WAITING` + `depends_on`，`research_id` 指向已冻结的 `RC-xx`），提交到 `main` 后执行 `dispatch`。
+- **2 文件以内小 Bug**：可跳过第 1、2、3 步，直接按极简任务卡（`branch: fix/Txx-slug`）走 `dispatch` → `collect` 门禁合回 `main`（严禁跳过门禁强行合并）。
 
 ---
 
@@ -102,5 +104,33 @@
 
 ---
 
-## 五、 收尾复盘 (`docs/04_REVIEW.md`)
+## 五、 编码行为底线（吸收自 andrej-karpathy-skills 的四条）
+
+这四条约束的是「返工最多的四种起手方式」，与具体技术栈无关，所有会话无条件遵守。
+
+1. **先想再写**：不擅自假设。存在多种合理解释时摆出来让用户选，不许默默挑一个。发现更简单的做法直接说，不要把简单需求做成复杂实现。看不懂就先停下来说清看不懂在哪。
+2. **简洁第一**：只写解决问题的最小实现。不写没被要求的功能，不给单次调用的代码造抽象层，不加没被要求的可配置项，不为不可能发生的场景写兜底。写完 200 行发现 50 行能搞定，就重写成 50 行。
+3. **手术式改动**：只动必须动的地方。不顺手「优化」旁边的代码、注释与格式，不重构没坏的东西，即使不认同现有风格也先保持一致。发现无关的死代码，指出来但不删。
+4. **目标驱动**：把任务翻译成可验证目标再动手。「加校验」等于「先写非法输入的测试再让它通过」，「修 Bug」等于「先写复现测试再让它通过」。多步任务先列「步骤 → 验证方式」清单。
+
+判断是否生效：diff 里无关改动变少、代码第一次就偏简单、提问发生在动手之前。
+
+---
+
+## 六、 流程技能库（按需加载，借鉴 obra/superpowers 结构）
+
+执行细节不再堆进本文件，改为按触发条件加载 [.ai/skills/INDEX.md](.ai/skills/INDEX.md)。
+
+| 技能 | 触发时机 |
+| :--- | :--- |
+| `research-open-source` | 用户提出新需求，或需要引入任何非业务能力 |
+| `grillme` | M / L 级需求启动，需要把模糊想法拷问清楚 |
+| `writing-task-cards` | 契约冻结后拆 `Txx` 任务卡 |
+| `verification-before-done` | 宣布完成前、执行 `collect` 前 |
+
+规则：触发条件命中必须完整读该技能全文；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口；新增技能必须写 `name` 与 `description`（触发条件）并登记索引。
+
+---
+
+## 七、 收尾复盘 (`docs/04_REVIEW.md`)
 当 `docs/tasks/` 清空且主干回归测试全绿后，主会话生成 `docs/04_REVIEW.md` 汇总版本评测与遗留点（`NEXT-01`），同步刷新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`。
