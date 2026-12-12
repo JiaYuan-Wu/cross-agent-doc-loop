@@ -26,6 +26,15 @@
 - **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
 - **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
 
+## D-11：loop 技能是项目骨架的上游单一来源，骨架改动先改模板再回灌
+- **结论**：`cross-agent-doc-loop` 技能（`C:\Users\10319\.agents\skills\cross-agent-doc-loop`，经 `~/.workbuddy/skills/` 软链加载）是本项目骨架的上游来源。凡是骨架级改动（`AGENTS.md`、`.ai/scripts`、`.ai/hooks`、`.ai/skills`、`docs` 模板、`init-project.ps1`），必须先在技能 `templates/` 内改完，用临时目录跑通 `init-project.ps1` 与 `doctor`，再回灌到项目；禁止只改项目单侧。
+- **原因**：只改项目会让新项目初始化出来仍是旧骨架，形成「本项目有调研门禁，新项目没有」的分裂。本次已按此路径完成回灌并端到端实测。
+- **细节约束**：
+  - 技能 `templates/docs/03_RESEARCH.md` 内置 `RC-00` 工程脚本运行基线课题，保证新项目开箱即过 `doctor` 第 7 项；课题写的是「PowerShell 5.1 原生 vs PowerShell 7.4 vs Python 3.11」的真实取舍。
+  - `init-project.ps1` 增加部署完整性校验（9 个必备产物）与 `orchestrate.ps1`、`research-probe.ps1` 的 AST 语法校验，占位符替换范围由 `context/*.md` 扩到全部 `.md`。
+  - 模板与项目内的技能文档禁止出现具体项目绝对路径，统一写 `<主仓库根>`。
+  - 技能版本独立演进（当前 `v1.1.0`），与项目 tag 各自独立；每次回灌要在 `SKILL.md` 文末变更记录追加一行。
+
 ## D-10：技能库接力契约、调研结构门禁与证据采集脚本
 - **结论**：技能从「扁平清单」升级为「按 `stage` 接力的流水线」，新增 `diagnosing-flow` 作为横切诊断技能；调研门禁从「编号能否命中」升级为「段落结构是否合规」；客观证据改由脚本采集。
 - **原因**：

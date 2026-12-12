@@ -35,12 +35,12 @@ next: verification-before-done
 
 | 报错原文（脚本真实输出） | 根因 | 修复动作 |
 | :--- | :--- | :--- |
-| `[BLOCKED] dispatch 必须在 main 分支执行` | 在沙盒里跑了主控命令 | `git -C F:\codex-workspace\project-demo checkout main`，并回到主仓库目录执行 |
+| `[BLOCKED] dispatch 必须在 main 分支执行` | 在沙盒里跑了主控命令 | `git -C <主仓库根> checkout main`，并回到主仓库目录执行 |
 | `[BLOCKED] docs/ 存在未提交改动` | 任务卡或 SPEC 没提交 | 先提交 `docs/`，再 `dispatch` |
 | `[BLOCKED] 调研门禁未通过` 且提示 `未填写 research_id` | 任务卡缺调研挂接 | 在 `TASK-CONFIG` 加 `"research_id"`；纯业务逻辑填 `"N/A"`；`fix/*` 可留空 |
 | `[BLOCKED] 调研门禁未通过` 且提示 `未在 docs/03_RESEARCH.md 中找到` | 编号写了但文档里没有对应课题 | 到 `03_RESEARCH.md` 补该 `RC` 课题，或改成已存在的编号 |
 | `[BLOCKED] 调研门禁未通过` 且提示 `候选不足 2 个` | 对比表写成竖排，或只列了 1 个候选 | 改成「维度在行、候选在列」横排表，补齐第 2 个候选；S 级调研写 `- **调研深度**：S` 走豁免 |
-| `[BLOCKED] 主仓库不在 main 分支`（collect） | 主仓库切走了 | `git -C F:\codex-workspace\project-demo checkout main` |
+| `[BLOCKED] 主仓库不在 main 分支`（collect） | 主仓库切走了 | `git -C <主仓库根> checkout main` |
 | `[BLOCKED] 主仓库 main 分支存在未提交改动` | 主仓库有脏文件 | 提交或 `git stash` 后重跑 `collect` |
 | `[BLOCKED] 沙盒 '...' 有未提交改动，拒绝合并以防丢代码` | 子会话漏提交 | 进沙盒 `git add` 白名单文件与本任务卡后提交，再回主仓库 `collect` |
 | `[BLOCKED] 任务 Txx 的 HANDOVER JSON 缺失，或 status 不为 READY_FOR_MERGE，或 mve_passed 不为 true` | 回执没写全，或两处 `status` 不一致 | 在沙盒把 YAML `status` 与 JSON `"status"` 同时改为 `READY_FOR_MERGE`，`mve_passed` 置 `true`，提交后再 `collect` |
