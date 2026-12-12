@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-12 | Agent: WorkBuddy | 技能库升级为接力结构并加固调研门禁
+- **改动摘要**：① 四个顺序技能补齐 `stage` / `version` / `next` 元数据，`INDEX.md` 增加「S1 到 S4 接力图 + 出口判据 + 变更记录 + 缺口记录」；② 新增 `diagnosing-flow`（S0 横切）技能，含 `dispatch` / `collect` / `pre-commit` 真实报错文案对照表与 `STALLED`、`BLOCKED` 的差异化处置；③ `research-open-source` 增加证据采集脚本用法、对比表横排硬约束、S 级豁免规则；④ 新增 `.ai/scripts/research-probe.ps1`，双路径取数（先绕代理直连，失败回退系统代理），输出可粘贴的横排对比表；⑤ `orchestrate.ps1` 新增 `Test-ResearchSection`，`dispatch` 校验候选数量 2 到 3 个、表横排、含选用结论，`doctor` 扩为 8 项并新增技能库一致性检查；⑥ 按最新采集数据回写 `RC-01`（336,457 / 155,186 / 240,126，采集时间 2026-12-12）。
+- **验证结果**：`doctor` 8 项全 PASS（技能库识别 5 个技能）。`dispatch` 结构门禁双向实测：`RC-02` 单候选时输出「对比表候选不足 2 个（当前 1 个）」退出码 1；改挂 `RC-01`（三候选）后放行建沙盒、退出码 0。`research-probe.ps1` 首次实测因本地代理返回 403 全部失败，改为 `Proxy = $null` 直连后三个仓库全部成功。测试沙盒、分支、临时任务卡与 `RC-02` 段落均已清理。
+- **遗留 / 下一步**：技能缺自动化行为测试，已记入 `INDEX.md` 缺口表；真实业务端到端与两份使用文档仍待完成。
+
 ## 2026-12-11 | Agent: WorkBuddy | 新增开源调研阶段与流程技能库
 - **改动摘要**：按用户要求把「业务需求阶段必须调研成熟开源实现、对比 2 到 3 个方案给取舍」写入流程，并参照热门仓库结构改造项目分层。① 新建 `.ai/skills/`（`INDEX.md` + `research-open-source`、`grillme`、`writing-task-cards`、`verification-before-done` 四个 `SKILL.md`），结构借鉴 `obra/superpowers` 的技能目录与 `description` 触发条件；② 新建 `docs/03_RESEARCH.md` 调研冻结区并落 `RC-01`（superpowers / spec-kit / andrej-karpathy-skills 三方 8 维对比与取舍）；③ `AGENTS.md` 新增红线 7（非业务能力必须复用，禁止手搓）、第五节编码行为底线（吸收 Karpathy 四条）、第六节流程技能库，新需求启动流由三步改为四步串行；④ `orchestrate.ps1` 的 `dispatch` 新增调研门禁，`doctor` 扩为 7 项；⑤ 同步 `docs/WORKFLOW_REF.md`（任务卡模板加 `research_id`、新增第三节调研规范速查）与 `docs/PROJECT_MAP.md`。
 - **验证结果**：`doctor` 7 项全 PASS（含新第 7 项「03_RESEARCH.md 含 RC 课题与取舍结论」）。`dispatch` 门禁双向实测：`research_id: RC-99` 不存在时输出 `[BLOCKED] 调研门禁未通过` 且退出码 1；改为 `RC-01` 后放行并正常建沙盒输出会话名 `T99-调研门禁自测`、退出码 0。测试沙盒、分支与临时任务卡均已清理。

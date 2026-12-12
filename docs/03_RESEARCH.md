@@ -21,9 +21,11 @@
 
 - **触发需求**：<本次要做什么，导致需要这块能力>
 - **能力分类**：业务核心自研 / 非业务通用必须复用 / 边界模糊薄适配
-- **调研深度**：S / M / L
+- **调研深度**：S / M / L（写 `S` 时门禁豁免候选数量校验，其余级别必须凑齐 2 到 3 个候选）
 
 ### 1. 候选对比（2 到 3 个，必须含 1 个官方或事实标准）
+
+表格必须横排：`维度` 在行、每个候选占一列。脚本按表头列数判定候选个数，写成「候选在行」的竖排表会被判成 1 个候选并拦截派发。客观指标可用 `.ai/scripts/research-probe.ps1` 一次采集。
 
 | 维度 | 候选 A：<名称> <版本> | 候选 B：<名称> <版本> | 候选 C：<名称> <版本> |
 | :--- | :--- | :--- | :--- |
@@ -70,13 +72,13 @@
 
 ### 1. 候选对比
 
-数据取自 GitHub API，采集时间 2026-12-11。
+数据由 `.ai/scripts/research-probe.ps1` 采集，时间 2026-12-12。Star 每日变动，本表只代表采集时点，复核时重跑脚本即可。
 
 | 维度 | 候选 A：obra/superpowers | 候选 B：github/spec-kit | 候选 C：multica-ai/andrej-karpathy-skills |
 | :--- | :--- | :--- | :--- |
 | 仓库地址 | https://github.com/obra/superpowers | https://github.com/github/spec-kit | https://github.com/multica-ai/andrej-karpathy-skills（原 `forrestchang/andrej-karpathy-skills`，已 301 迁移） |
-| 最近提交 / 发版 | 2026-12-11（当日活跃） | 2026-12-10（当日活跃） | 2026-04-20（近 8 个月未更新） |
-| 社区证据 | 336,173 Star，被 Anthropic 官方插件市场收录 | 155,055 Star，GitHub 官方出品 | 239,996 Star，2026-04 曾登 GitHub 日榜第一 |
+| 最近提交 / 发版 | 2026-12-12（当日活跃） | 2026-12-12（当日活跃） | 2026-04-20（近 8 个月未更新） |
+| 社区证据 | 336,457 Star，被 Anthropic 官方插件市场收录 | 155,186 Star，GitHub 官方出品 | 240,126 Star，2026-04 曾登 GitHub 日榜第一 |
 | License | MIT | MIT | **无 License 文件**（spdx 为空） |
 | 依赖与体积 | 纯 Markdown 技能 + Shell 脚本，无运行时依赖 | 需要 Python 3.11+、uv，Windows 下需 PowerShell 7+ | 单个 CLAUDE.md，零依赖 |
 | 集成成本 | 中。需要按其插件机制安装，或手工搬运技能目录 | 高。需要 `specify init` 生成整套目录，与现有 `docs/` 契约冲突 | 低。复制一份 Markdown 即可 |

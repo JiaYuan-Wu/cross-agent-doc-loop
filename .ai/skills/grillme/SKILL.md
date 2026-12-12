@@ -1,6 +1,9 @@
 ---
 name: grillme
 description: "M 级或 L 级需求启动、或用户描述明显不完整（只给了目标没给边界）时必须使用。在调研与拆卡之前把需求拷问到无歧义。2 文件以内小 Bug 不使用。"
+stage: 1
+version: "1.1"
+next: research-open-source
 ---
 
 # GrillMe 需求拷问

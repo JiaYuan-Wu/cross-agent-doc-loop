@@ -121,14 +121,15 @@
 
 执行细节不再堆进本文件，改为按触发条件加载 [.ai/skills/INDEX.md](.ai/skills/INDEX.md)。
 
-| 技能 | 触发时机 |
-| :--- | :--- |
-| `research-open-source` | 用户提出新需求，或需要引入任何非业务能力 |
-| `grillme` | M / L 级需求启动，需要把模糊想法拷问清楚 |
-| `writing-task-cards` | 契约冻结后拆 `Txx` 任务卡 |
-| `verification-before-done` | 宣布完成前、执行 `collect` 前 |
+| 阶段 | 技能 | 触发时机 |
+| :---: | :--- | :--- |
+| S1 | `grillme` | M / L 级需求启动，需要把模糊想法拷问清楚 |
+| S2 | `research-open-source` | 用户提出新需求，或需要引入任何非业务能力 |
+| S3 | `writing-task-cards` | 契约冻结后拆 `Txx` 任务卡 |
+| S4 | `verification-before-done` | 宣布完成前、执行 `collect` 前 |
+| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、发现跳步 |
 
-规则：触发条件命中必须完整读该技能全文；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口；新增技能必须写 `name` 与 `description`（触发条件）并登记索引。
+规则：触发条件命中必须完整读该技能全文；按 `stage` 顺序接力，前一步产物写入文档后才进下一步；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口；新增技能必须写 `name`、`description`（触发条件）、`stage`、`version`、`next` 并登记索引。
 
 ---
 

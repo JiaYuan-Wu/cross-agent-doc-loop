@@ -10,7 +10,8 @@
 | `AGENTS.md` / 多端入口指针 | 全局工程宪法与多 Agent 统一入口（国际+国内主流：`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`） | 已建立 |
 | `context/` | 跨 Agent 实时上下文（`CURRENT.md`、`DECISIONS.md`、`SESSION_LOG.md`、`ENV.md`） | 已建立 |
 | `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检一体化引擎 | 已建立 |
-| `.ai/skills/` | 流程技能库（按需加载层）：`INDEX.md` 索引 + 4 个 `SKILL.md`，承载开源调研、GrillMe 拷问、任务拆卡、完成前验证的执行细节 | 已建立 |
+| `.ai/skills/` | 流程技能库（按需加载层）：`INDEX.md` 索引 + 5 个 `SKILL.md`（`grillme`、`research-open-source`、`writing-task-cards`、`verification-before-done`、`diagnosing-flow`），按 S1 到 S4 接力，S0 为横切诊断 | 已建立 |
+| `.ai/scripts/research-probe.ps1` | 调研证据采集器，一次拉全候选仓库的 Star、License、最近提交与归档状态，输出可粘贴的横排对比表 | 已建立 |
 | `.ai/hooks/pre-commit` | 防止向 `main` 直接提交业务代码与密钥文件 | 已建立 |
 | `.ai/logs/` | 并发子会话运行日志与技能缺口记录，已加入 `.gitignore` | 自动维护 |
 | `docs/03_RESEARCH.md` | 开源调研冻结区，M / L 级需求必须先落 `RC-xx` 课题（2 到 3 个候选对比 + 取舍结论）才能拆卡 | 已建立 |

@@ -26,6 +26,20 @@
 - **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
 - **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
 
+## D-10：技能库接力契约、调研结构门禁与证据采集脚本
+- **结论**：技能从「扁平清单」升级为「按 `stage` 接力的流水线」，新增 `diagnosing-flow` 作为横切诊断技能；调研门禁从「编号能否命中」升级为「段落结构是否合规」；客观证据改由脚本采集。
+- **原因**：
+  1. 扁平静态清单只解决「有没有技能」，解决不了「下一步该读谁」。实测中读技能不读技能、中途跳步的根因，就是没有显式交接契约。
+  2. 旧门禁只做子串匹配，写一句「见 RC-xx」即可通过，属于假门禁。用户的原始要求是对比 2 到 3 个方案，这条必须能被脚本判定。
+  3. 手抄 Star 与 License 既慢又容易抄错，且仓库会改名迁移（本轮实测 `forrestchang/andrej-karpathy-skills` 已 301 迁移到 `multica-ai`），手工维护必然失准。
+- **细节约束**：
+  - `Test-ResearchSection` 用 `(?ms)^##\s+<RC>\b(.*?)(?=^##\s|\z)` 提取段落；候选数量按段内第一条含 `:---` 的表格行竖线数减 2 得出，因此对比表必须「维度在行、候选在列」。
+  - 候选数量合法区间为 2 到 3。少于 2 或超过 3 都拦截，`- **调研深度**：S` 时豁免。
+  - 缺 `Plan B` 只打 `[WARN]`，不阻断派发，避免把软要求做成硬摩擦。
+  - `research-probe.ps1` 必须走「先 `Proxy = $null` 直连，失败回退 `Invoke-RestMethod`」的双路径：本机环境有 `HTTP_PROXY=http://127.0.0.1:xxxxx`，直连可用，走代理会被拦截返回 403。
+  - `research-probe.ps1` 同样需要 UTF-8 BOM，否则 PowerShell 5.1 会把中文按 ANSI 解析。
+  - `doctor` 第 8 项要求「INDEX 中 `](xxx/SKILL.md)` 链接数」等于「`.ai/skills/` 下目录数」，且每个 `SKILL.md` 必须有 `name`、`description`、`stage`、`version`、`next` 五个字段。
+
 ## D-09：流程分层加载（技能库）与开源调研硬门禁
 - **结论**：执行细节从 `AGENTS.md` 拆到 `.ai/skills/`，采用「目录 + `SKILL.md` + YAML `description` 触发条件 + `INDEX.md` 索引」的结构（借鉴 `obra/superpowers`，MIT）；同时新增 `docs/03_RESEARCH.md` 作为调研冻结区，由 `dispatch` 与 `doctor` 双重校验。
 - **原因**：`AGENTS.md` 持续加条款会逼近 24 KB 截断上限，一旦截断所有 Agent 都读不到后半段规则。按需加载让主宪法只保留红线，细节在命中触发条件时才读全文。调研门禁的动因是「非业务通用能力被手搓」，这类返工无法靠提醒解决，只能靠脚本物理拦截。

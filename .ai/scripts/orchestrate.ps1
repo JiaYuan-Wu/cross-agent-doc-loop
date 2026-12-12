@@ -85,6 +85,60 @@ function Format-MarkdownCell {
     return $safe
 }
 
+# 调研课题结构校验：防「只写一句话就算调研完成」的假门禁
+# 判定口径与 .ai/skills/research-open-source/SKILL.md 第四节完全一致
+function Test-ResearchSection {
+    param([string]$Content, [string]$Rid)
+
+    $result = @{ Ok = $false; Reason = ""; HasPlanB = $false; Candidates = 0 }
+
+    $pattern = '(?ms)^##\s+' + [regex]::Escape($Rid) + '\b(.*?)(?=^##\s|\z)'
+    $m = [regex]::Match($Content, $pattern)
+    if (-not $m.Success) {
+        $result.Reason = "未找到以「## $Rid」开头的课题段落"
+        return $result
+    }
+    $section = $m.Groups[1].Value
+    $result.HasPlanB = ($section -match 'Plan\s*B')
+
+    # S 级调研（官方已明确推荐、无备选争议）豁免候选数量校验
+    if ($section -match '(?m)^\s*[-*]\s*\*\*调研深度\*\*\s*[:：]\s*S\b') {
+        if ($section -match '\*\*选用[：:]') {
+            $result.Ok = $true
+        } else {
+            $result.Reason = "S 级课题缺少「**选用：**」结论"
+        }
+        return $result
+    }
+
+    # 候选数量：取段内第一条表格分隔行，按竖线数推列数，第一列为「维度」
+    $candidateCount = 0
+    foreach ($line in ($section -split '\r?\n')) {
+        if ($line -match '^\s*\|' -and $line -match ':---') {
+            $cells = @($line.Trim().Trim('|').Split('|'))
+            if ($cells.Count -ge 2) { $candidateCount = $cells.Count - 1 }
+            break
+        }
+    }
+    $result.Candidates = $candidateCount
+
+    if ($candidateCount -lt 2) {
+        $result.Reason = "对比表候选不足 2 个（当前 $candidateCount 个），或表格写成了候选在行的竖排"
+        return $result
+    }
+    if ($candidateCount -gt 3) {
+        $result.Reason = "对比表候选 $candidateCount 个，超出 3 个上限，请精简到 2 到 3 个"
+        return $result
+    }
+    if ($section -notmatch '\*\*选用[：:]') {
+        $result.Reason = "缺少「**选用：<方案> <版本>**」取舍结论"
+        return $result
+    }
+
+    $result.Ok = $true
+    return $result
+}
+
 function Extract-JsonSection {
     param([string]$Content, [string]$StartTag, [string]$EndTag)
     $pattern = "(?s)$([regex]::Escape($StartTag)).*?```json\s*(.*?)\s*```.*?$([regex]::Escape($EndTag))"
@@ -408,8 +462,8 @@ function Update-SessionLog {
 switch ($Command) {
     "help" {
         Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
-        Write-Host "  doctor          只读体检 7 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研）"
-        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话（含调研门禁）"
+        Write-Host "  doctor          只读体检 8 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研/技能库）"
+        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话（含调研结构门禁）"
         Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md"
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 自动解锁下波"
         Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支`n"
@@ -464,7 +518,7 @@ switch ($Command) {
             "AGENTS.md", "CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", "opencode.json",
             ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md",
             "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md",
-            "docs\03_RESEARCH.md", ".ai\skills\INDEX.md"
+            "docs\03_RESEARCH.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1"
         )
         $missing = @($requiredPaths | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
         Report-Check ($missing.Count -eq 0) "多端入口指针与核心上下文文档齐全" ("缺失: " + ($missing -join ", "))
@@ -478,6 +532,37 @@ switch ($Command) {
         }
         Report-Check $researchOk "docs/03_RESEARCH.md 含 RC 课题与取舍结论" "按模板补一节 RC 课题，并写出「**选用：<方案> <版本>**」及三条理由"
 
+        # 第 8 项：技能库索引与元数据一致性（按需加载层不失效的前提）
+        $skillsDir = Join-Path $RepoRoot ".ai\skills"
+        $skillIssues = @()
+        $skillDirCount = 0
+        $indexCount = -1
+        $indexFile = Join-Path $skillsDir "INDEX.md"
+        if (Test-Path $indexFile) {
+            $indexRaw = Get-Content $indexFile -Raw -Encoding UTF8
+            $indexCount = ([regex]::Matches($indexRaw, '\]\(([a-z0-9\-]+)/SKILL\.md\)')).Count
+        } else {
+            $skillIssues += "缺少 .ai/skills/INDEX.md"
+        }
+        if (Test-Path $skillsDir) {
+            $skillDirs = @(Get-ChildItem -Path $skillsDir -Directory)
+            $skillDirCount = $skillDirs.Count
+            foreach ($d in $skillDirs) {
+                $sf = Join-Path $d.FullName "SKILL.md"
+                if (-not (Test-Path $sf)) { $skillIssues += "$($d.Name) 缺 SKILL.md"; continue }
+                $head = Get-Content $sf -Raw -Encoding UTF8
+                foreach ($key in @("name", "description", "stage", "version", "next")) {
+                    if ($head -notmatch "(?m)^$key\s*:") { $skillIssues += "$($d.Name) 缺 $key 字段" }
+                }
+            }
+            if ($indexCount -ge 0 -and $indexCount -ne $skillDirCount) {
+                $skillIssues += "索引登记 $indexCount 个，实际目录 $skillDirCount 个"
+            }
+        } else {
+            $skillIssues += "缺少 .ai/skills 目录"
+        }
+        Report-Check ($skillIssues.Count -eq 0) "技能库索引与元数据一致（$skillDirCount 个技能）" ("问题: " + ($skillIssues -join "; "))
+
         $gitUser = (Invoke-QuietNative { git config --get user.name })
         $gitMail = (Invoke-QuietNative { git config --get user.email })
         if ([string]::IsNullOrWhiteSpace($gitUser) -or [string]::IsNullOrWhiteSpace($gitMail)) {
@@ -490,7 +575,7 @@ switch ($Command) {
             Write-Host "`n[DOCTOR FAILED] 发现 $failures 项异常，请按上方提示修复。`n" -ForegroundColor Red
             exit 1
         }
-        Write-Host "`n[DOCTOR PASS] 全部 7 项工程健康检查通过！`n" -ForegroundColor Green
+        Write-Host "`n[DOCTOR PASS] 全部 8 项工程健康检查通过！`n" -ForegroundColor Green
     }
 
     "dispatch" {
@@ -519,6 +604,7 @@ switch ($Command) {
             $researchRaw = Get-Content $researchFile -Raw -Encoding UTF8
         }
         $researchGaps = @()
+        $researchWarns = @()
 
         # 收集全部 READY 任务卡，残缺卡跳过
         $readyDocs = @()
@@ -539,6 +625,14 @@ switch ($Command) {
                     $researchGaps += "[$($doc.task_id)] $($doc.file_name) 未填写 research_id"
                 } elseif ($researchRaw -notmatch [regex]::Escape($rid)) {
                     $researchGaps += "[$($doc.task_id)] $rid 未在 docs/03_RESEARCH.md 中找到"
+                } else {
+                    $check = Test-ResearchSection -Content $researchRaw -Rid $rid
+                    if (-not $check.Ok) {
+                        $researchGaps += "[$($doc.task_id)] $rid 结构不合规：$($check.Reason)"
+                    }
+                    if ($check.Ok -and -not $check.HasPlanB) {
+                        $researchWarns += "[$($doc.task_id)] $rid 未写 Plan B，建议补齐（不阻断派发）"
+                    }
                 }
             }
 
@@ -550,9 +644,15 @@ switch ($Command) {
             foreach ($g in $researchGaps) { Write-Host "  - $g" -ForegroundColor Red }
             Write-Host "`n 修复方式：" -ForegroundColor Yellow
             Write-Host "  1. 先在 docs/03_RESEARCH.md 补一节 RC 课题，含 2 到 3 个候选的 8 维对比与「选用」结论；" -ForegroundColor Yellow
-            Write-Host "  2. 再在任务卡 TASK-CONFIG JSON 中填 ""research_id"": ""RC-xx""；" -ForegroundColor Yellow
-            Write-Host "  3. 纯业务逻辑任务填 ""N/A""，fix/* 快速通道可留空。" -ForegroundColor Yellow
+            Write-Host "  2. 对比表必须「维度在行、候选在列」横排，候选 2 到 3 个；" -ForegroundColor Yellow
+            Write-Host "  3. 再在任务卡 TASK-CONFIG JSON 中填 ""research_id"": ""RC-xx""；" -ForegroundColor Yellow
+            Write-Host "  4. 纯业务逻辑任务填 ""N/A""，fix/* 快速通道可留空。" -ForegroundColor Yellow
+            Write-Host "  5. 采集客观证据可直接运行: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\research-probe.ps1 <owner/repo> <owner/repo>" -ForegroundColor Yellow
             exit 1
+        }
+
+        if ($researchWarns.Count -gt 0) {
+            foreach ($w in $researchWarns) { Write-Host "[WARN] $w" -ForegroundColor Yellow }
         }
 
         if ($readyDocs.Count -eq 0) {

@@ -1,6 +1,9 @@
 ---
 name: verification-before-done
 description: "子会话准备把 HANDOVER 标为 READY_FOR_MERGE 之前必须使用；主会话执行 collect 之前同样适用。用于确保每一条完成声明背后都有真实命令与真实输出。"
+stage: 4
+version: "1.1"
+next: diagnosing-flow
 ---
 
 # 完成前验证

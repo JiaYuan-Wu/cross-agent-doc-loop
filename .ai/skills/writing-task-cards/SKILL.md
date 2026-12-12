@@ -1,6 +1,9 @@
 ---
 name: writing-task-cards
 description: "契约冻结（docs/02_SPEC.md）完成、需要把需求拆成可并行执行的 Txx 任务卡时必须使用。拆卡粒度、白名单划分、依赖声明全部按本技能执行。"
+stage: 3
+version: "1.1"
+next: verification-before-done
 ---
 
 # 任务卡拆解

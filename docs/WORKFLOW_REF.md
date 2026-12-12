@@ -88,7 +88,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印六个命令的简明用法 | 无 |
-| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 7 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口与 `03_RESEARCH.md` 调研冻结区） | 无 |
+| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 8 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口、`03_RESEARCH.md` 调研冻结区、技能库索引与元数据） | 无 |
 | `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，先过调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，任务卡写好 `task_id`、`branch` 与 `research_id` |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **自动递增主干版本 tag** -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
@@ -163,8 +163,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 ### 4. 门禁联动
 
 1. `doctor` 第 7 项校验 `docs/03_RESEARCH.md` 存在且至少一节含「**选用：**」结论。
-2. `dispatch` 校验任务卡 `research_id` 能在此文件命中，否则整批 `BLOCKED` 并提示修复方式。
-3. 调研报告只写结论与依据，禁止粘贴大段源码。
+2. `dispatch` 校验任务卡 `research_id` 能在此文件命中，并对命中课题做结构校验：候选数量必须在 2 到 3 个之间、表必须横排、必须含「**选用：**」结论，任一不满足即 `BLOCKED`；缺 Plan B 只提示不阻断。
+3. 调研深度写 `S` 时豁免候选数量校验（官方已明确推荐、无备选争议的场景）。
+4. 客观指标（仓库地址、Star、License、最近提交、归档状态）用脚本一次采集，禁止手抄：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\research-probe.ps1 obra/superpowers github/spec-kit multica-ai/andrej-karpathy-skills
+```
+
+脚本输出可直接粘进对比表，人工只需补齐依赖体积、集成成本、平台兼容、锁定风险、安全权限五行。
+5. 调研报告只写结论与依据，禁止粘贴大段源码。
 
 ### 5. 三条最容易踩的坑
 
