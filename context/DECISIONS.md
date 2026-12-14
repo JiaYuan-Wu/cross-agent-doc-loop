@@ -26,6 +26,14 @@
 - **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
 - **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
 
+## D-12：本地垃圾回收（gc）与自动回收策略
+- **结论**：新增 `gc` 命令（默认预览、`-Apply` 执行），由 `sync` 每次巡检末尾自动执行，保留期默认 7 天；回收对象限「可再生成」或「已合并且已归档」的本地文件。活跃任务（`READY` / `WAITING` / `RUNNING` / `READY_FOR_MERGE` / `BLOCKED`）的沙盒与分支、未合并分支、`docs/`、`context/`、`docs/archive/`、`skill-gap.log` 永久保留。
+- **原因**：骨架的运行产物只落在本地（日志、备份、沙盒、缓存），不清理会持续占用磁盘与系统资源；只给删除命令无法防误删，必须同时具备「保留期 + 活跃资源判定 + 预览开关 + 失败不中断」四道约束。
+- **细节约束**：
+  - 只在 `main` 主仓库执行，沙盒内（`.git` 为文件）拒绝运行；空仓库首次提交前 `HEAD` 视同 `main`。删除沙盒走 `git worktree remove --force` 并补 `git worktree prune`，删除分支走 `git branch -d`。
+  - 构建缓存仅当已被 `.gitignore` 忽略时才回收，tracked 目录一律不碰；未注册的 `../<repo>-wt-Txx` 目录必须含 `.ai/scripts/orchestrate.ps1` 才认定为本骨架产物。
+  - `sync -NoGC` 可关闭当次自动回收；`gc` 与 `gc -Apply` 的语义在所有文档、`help` 与提示中保持一致。
+
 ## D-11：loop 技能是项目骨架的上游单一来源，骨架改动先改模板再回灌
 - **结论**：`cross-agent-doc-loop` 技能（`C:\Users\10319\.agents\skills\cross-agent-doc-loop`，经 `~/.workbuddy/skills/` 软链加载）是本项目骨架的上游来源。凡是骨架级改动（`AGENTS.md`、`.ai/scripts`、`.ai/hooks`、`.ai/skills`、`docs` 模板、`init-project.ps1`），必须先在技能 `templates/` 内改完，用临时目录跑通 `init-project.ps1` 与 `doctor`，再回灌到项目；禁止只改项目单侧。
 - **原因**：只改项目会让新项目初始化出来仍是旧骨架，形成「本项目有调研门禁，新项目没有」的分裂。本次已按此路径完成回灌并端到端实测。

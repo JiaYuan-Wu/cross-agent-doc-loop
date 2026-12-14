@@ -26,6 +26,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 # 卸载映射并销毁指定任务沙盒与分支
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01
+
+# 垃圾回收预览（只列清单，不删任何文件）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc
+
+# 立即回收超期日志/旧备份/孤儿沙盒/已合并分支/构建缓存
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc -Apply
 ```
 
 ## 3. Worktree 自动环境配置（`orchestrate.ps1` 顶部可调）

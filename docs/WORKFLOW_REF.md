@@ -93,6 +93,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **自动递增主干版本 tag** -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
 | `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 确认后解除 Junction 映射并销毁指定任务沙盒与临时分支，完成后自动 `sync` | 执行后需输入 `y` 确认 |
+| `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存）；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
 
 ### 3. `collect` 的六道门禁
 
@@ -118,11 +119,29 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `$SmokeTestCmd` | `""` | Squash 合并后、Commit 提交前的主干冒烟命令，留空跳过 |
 | `$HeadlessAgentCmd` | `""` | 无头子会话命令模板，留空只建沙盒打印口令 |
 | `$StallMinutes` | `10` | `RUNNING` 日志超过该分钟数无更新则标记 `STALLED` |
+| `$GcRetentionDays` | `7` | 垃圾回收保留期，早于该天数的日志、备份、孤儿沙盒与构建缓存才会被清理 |
+| `$GcCacheNames` | `__pycache__`、`.pytest_cache`、`dist`、`build` 等 18 项 | 允许回收的构建/测试缓存目录名，仅当已被 `.gitignore` 忽略时才生效 |
+| `$GcBranchPrefixes` | `feat`、`fix` | 允许按「已合并且任务卡已归档」回收的分支前缀 |
 
-### 5. `fix/*` 小 Bug 快速通道规则
+### 5. 垃圾回收规则（`gc` 与 `sync` 自动执行）
+
+| 类别 | 回收对象 | 判定条件 | 永久保留 |
+| :--- | :--- | :--- | :--- |
+| 运行时残留 | `.ai/logs/*.log`、`backup-*`、`.squash_allowlist` | 日志与备份早于保留期；allowlist 超过 1 天 | `skill-gap.log` |
+| 沙盒残留 | `../<repo>-wt-Txx` | 任务卡不存在或已归档，且沙盒无未提交改动；未注册目录需含 `.ai/scripts/orchestrate.ps1` 才认作本骨架产物 | 活跃任务沙盒（任何非归档状态） |
+| 分支残留 | `feat/Txx-*`、`fix/Txx-*` | 已合并进 `main` 且任务卡已归档 | 未合并分支（只提示，不删除） |
+| 构建缓存 | `__pycache__`、`.pytest_cache`、`dist`、`build` 等 | 被 `.gitignore` 忽略且最后修改早于保留期 | 任何 tracked 目录 |
+
+执行约束：
+1. 只在 `main` 分支、主仓库根目录执行；脚本检测到 Worktree 沙盒（`.git` 为文件）会直接拒绝运行。
+2. `gc` 默认只打印清单，不删除；`gc -Apply` 才执行。`sync` 每次巡检自动执行删除（可加 `-NoGC` 关闭）。
+3. 删除沙盒走 `git worktree remove --force` 并补 `git worktree prune`；删除分支走 `git branch -d`，失败即保留并打印原因。
+4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收。
+
+### 6. `fix/*` 小 Bug 快速通道规则
 2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务卡的 `research_id` 可留空，调研门禁自动豁免。
 
-### 6. 健壮性约定
+### 7. 健壮性约定
 - 归档区历史同号任务会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除，防止跨迭代复用 `T01` 时提前解锁下游。
 - `sync` 先用 `git show-ref` 校验分支存在；外部命令统一走 `Invoke-QuietNative` 防止 PowerShell 5.1 `Stop` 模式因 stderr 误炸停。
 - `.gitattributes` 锁定 `.ai/hooks/pre-commit` 为 `eol=lf`。
@@ -131,6 +150,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
 - **自动版本 tag**：`collect` 提交成功后调用 `New-VersionTag`，取主干最高 `vX.Y.Z` 的 patch 加一（当前基线 `v1.0.0`），只由 `main` 的合并动作产生，会话不自定版本。
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
+- **垃圾回收**：`sync` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），主仓库不在 `main` 时整体跳过；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
 
 ---
 

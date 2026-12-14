@@ -11,13 +11,17 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("dispatch", "sync", "collect", "drop", "doctor", "help")]
+    [ValidateSet("dispatch", "sync", "collect", "drop", "doctor", "gc", "help")]
     [string]$Command = "help",
 
     [Parameter(Position = 1)]
     [string]$TargetTaskId,
 
-    [switch]$NoAutoMerge
+    [switch]$NoAutoMerge,
+
+    # gc 默认只预览；加 -Apply 才真正删除。sync 的自动回收固定走 Apply。
+    [switch]$Apply,
+    [switch]$NoGC
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,6 +77,19 @@ $StateFile  = Join-Path $RepoRoot "docs\STATE.md"
 $MapFile    = Join-Path $RepoRoot "docs\PROJECT_MAP.md"
 $SessionLogFile = Join-Path $RepoRoot "context\SESSION_LOG.md"
 $LogsDir    = Join-Path $RepoRoot ".ai\logs"
+
+# ---------------- 垃圾回收（gc）配置：只清可再生成或已失效的本地文件 ----------------
+# 保留天数：早于该天数的日志、备份、孤儿沙盒与构建缓存才会被回收
+$GcRetentionDays = 7
+# 构建/测试缓存目录名（仅当已被 .gitignore 忽略时才回收，源码目录一律不碰）
+$GcCacheNames = @(
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+    "coverage", ".nyc_output", "dist", "build", "release", "out", "artifacts",
+    "obj", ".next", ".nuxt", ".turbo", ".parcel-cache"
+)
+# 允许按「已合并且任务卡已归档」回收的分支前缀
+$GcBranchPrefixes = @("feat", "fix")
+
 # 所有终端提示与 STATE.md 下一步指令统一使用可直接复制的完整命令
 $RunPrefix  = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$RepoRoot\.ai\scripts\orchestrate.ps1`""
 
@@ -459,14 +476,229 @@ function Update-SessionLog {
     Write-Host "  [CONTEXT] 已自动追加交接流水账: context/SESSION_LOG.md" -ForegroundColor DarkCyan
 }
 
+# ---------------- 垃圾回收：日志/备份/孤儿沙盒/孤立分支/构建缓存 ----------------
+# 设计原则：只回收「可再生成」或「已合并且任务已归档」的本地文件；默认预览，-Apply 才删除。
+# 活跃任务（READY/WAITING/RUNNING/READY_FOR_MERGE/BLOCKED）的沙盒与分支永不回收。
+function Invoke-GarbageCollection {
+    param(
+        [switch]$Apply,
+        [switch]$Quiet
+    )
+
+    $cutoff = (Get-Date).AddDays(-$GcRetentionDays)
+    $root = (Resolve-Path $RepoRoot).Path
+    $repoLeaf = Split-Path $root -Leaf
+    $parentDir = Split-Path $root -Parent
+    $targets = New-Object System.Collections.ArrayList
+    $skips = New-Object System.Collections.ArrayList
+
+    function Add-Target {
+        param([string]$Path, [string]$Kind, [string]$Method, [string]$Ref = "")
+        if (-not (Test-Path -LiteralPath $Path)) { return }
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($null -eq $item) { return }
+        $size = [int64]0
+        if ($item.PSIsContainer) {
+            $sum = (Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction SilentlyContinue |
+                Measure-Object -Property Length -Sum).Sum
+            if ($null -ne $sum) { $size = [int64]$sum }
+        } else {
+            $size = [int64]$item.Length
+        }
+        [void]$targets.Add([pscustomobject]@{ Path = $Path; Kind = $Kind; Method = $Method; Ref = $Ref; Size = $size })
+    }
+
+    function Get-RelPath {
+        param([string]$Path)
+        $full = [IO.Path]::GetFullPath($Path)
+        $prefix = $root.TrimEnd('\') + '\'
+        if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            return $full.Substring($prefix.Length)
+        }
+        return $full
+    }
+
+    # 0) 只在主干执行，避免在沙盒内误删共享资源（空仓库首次提交前 HEAD 为游离状态，视同 main）
+    $branch = ((Invoke-QuietNative { git -C $root rev-parse --abbrev-ref HEAD }) | Out-String).Trim()
+    if ($branch -ne "main" -and $branch -ne "HEAD") {
+        if (-not $Quiet) { Write-Host "[GC-SKIP] 当前分支为 '$branch'，垃圾回收仅在 main 执行。" -ForegroundColor Yellow }
+        return
+    }
+
+    # 1) 超期会话日志与 -Force 备份；skill-gap.log 属长期缺口记录，永不回收
+    if (Test-Path $LogsDir) {
+        Get-ChildItem -LiteralPath $LogsDir -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff -and $_.Name -like "*.log" -and $_.Name -ne "skill-gap.log" } |
+            ForEach-Object { Add-Target $_.FullName "超期日志" "file" }
+        Get-ChildItem -LiteralPath $LogsDir -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff -and $_.Name -like "backup-*" } |
+            ForEach-Object { Add-Target $_.FullName "旧备份" "file" }
+        $allow = Join-Path $LogsDir ".squash_allowlist"
+        if ((Test-Path $allow) -and ((Get-Item $allow -Force).LastWriteTime -lt (Get-Date).AddDays(-1))) {
+            Add-Target $allow "失效合并凭据" "file"
+        }
+    }
+
+    # 2) 活跃任务号集合：这些任务的沙盒与分支一律保留
+    $activeIds = @{}
+    $busyStatus = @("READY", "WAITING", "RUNNING", "READY_FOR_MERGE", "BLOCKED")
+    if (Test-Path $TasksDir) {
+        Get-ChildItem -LiteralPath $TasksDir -Filter "T*.md" -File | ForEach-Object {
+            $doc = Parse-TaskDoc -FilePath $_.FullName
+            if (-not [string]::IsNullOrWhiteSpace($doc.task_id)) {
+                $activeIds["$($doc.task_id)".ToUpper()] = "$($doc.status)".ToUpper()
+            }
+        }
+    }
+
+    # 3) 孤儿与废弃沙盒（同级目录 <repo>-wt-Txx）
+    $registered = @{}
+    $wtRaw = ((Invoke-QuietNative { git -C $root worktree list --porcelain }) | Out-String)
+    foreach ($line in ($wtRaw -split '\r?\n')) {
+        if ($line -match '^worktree\s+(.+)$') {
+            $p = $Matches[1].Trim().Replace('/', '\').TrimEnd('\')
+            $registered[$p.ToLower()] = $true
+        }
+    }
+    if (Test-Path $parentDir) {
+        $wtPattern = "(?i)^" + [regex]::Escape($repoLeaf) + "-wt-T\d+$"
+        Get-ChildItem -LiteralPath $parentDir -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match $wtPattern } |
+            ForEach-Object {
+                $dir = $_
+                $tid = ($dir.Name -replace ("(?i)^" + [regex]::Escape($repoLeaf) + "-wt-"), "").ToUpper()
+                if ($activeIds.ContainsKey($tid) -and ($busyStatus -contains $activeIds[$tid])) {
+                    [void]$skips.Add("$($dir.Name)（任务 $tid 仍为 $($activeIds[$tid])）")
+                    return
+                }
+                $key = $dir.FullName.Replace('/', '\').TrimEnd('\').ToLower()
+                if ($registered.ContainsKey($key)) {
+                    $dirty = ((Invoke-QuietNative { git -C $dir.FullName status --porcelain }) | Out-String).Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($dirty)) {
+                        [void]$skips.Add("$($dir.Name)（沙盒有未提交改动）")
+                        return
+                    }
+                    Add-Target $dir.FullName "废弃沙盒" "worktree"
+                } elseif (Test-Path (Join-Path $dir.FullName ".ai\scripts\orchestrate.ps1")) {
+                    # 未注册且确属本骨架产物才清理，避免误删同名用户目录
+                    Add-Target $dir.FullName "孤儿沙盒" "file"
+                }
+            }
+    }
+
+    # 4) 已合并且任务卡已归档的孤立分支；未合并分支只提示不动
+    $mergedRaw = ((Invoke-QuietNative { git -C $root branch --merged main "--format=%(refname:short)" }) | Out-String)
+    foreach ($line in ($mergedRaw -split '\r?\n')) {
+        $bn = $line.Trim()
+        if ($bn -match '^(feat|fix)/(T\d+)-') { $tid = $Matches[2].ToUpper() } else { continue }
+        if ($activeIds.ContainsKey($tid) -and ($busyStatus -contains $activeIds[$tid])) { continue }
+        [void]$targets.Add([pscustomobject]@{ Path = "(branch) $bn"; Kind = "已合并分支"; Method = "branch"; Ref = $bn; Size = [int64]0 })
+    }
+    $allBranchRaw = ((Invoke-QuietNative { git -C $root branch --format="%(refname:short)" }) | Out-String)
+    foreach ($line in ($allBranchRaw -split '\r?\n')) {
+        $bn = $line.Trim()
+        if ($bn -match '^(feat|fix)/(T\d+)-') {
+            $mergedHit = @($targets | Where-Object { $_.Method -eq "branch" -and $_.Ref -eq $bn }).Count -gt 0
+            if (-not $mergedHit) { [void]$skips.Add("$bn（未合并到 main，保留）") }
+        }
+    }
+
+    # 5) 已被 git 忽略的构建与测试缓存，超过保留期才删；tracked 目录一律不动
+    $ignoredText = ((Invoke-QuietNative { git -C $root -c core.quotepath=false ls-files --others --ignored --exclude-standard --directory }) | Out-String)
+    foreach ($rel in ($ignoredText -split '\r?\n')) {
+        $item = $rel.Trim().TrimEnd('/')
+        if ([string]::IsNullOrWhiteSpace($item)) { continue }
+        $leaf = Split-Path $item -Leaf
+        if ($GcCacheNames -notcontains $leaf) { continue }
+        $full = Join-Path $root $item
+        if (-not (Test-Path -LiteralPath $full)) { continue }
+        $info = Get-Item -LiteralPath $full -Force
+        if ($info.PSIsContainer -and $info.LastWriteTime -lt $cutoff) {
+            Add-Target $full "构建缓存" "file"
+        }
+    }
+
+    # 6) 预览或执行
+    $totalBytes = [int64]0
+    foreach ($t in $targets) { $totalBytes += $t.Size }
+    if ($targets.Count -eq 0) {
+        if (-not $Quiet) {
+            $skipNote = ""
+            if ($skips.Count -gt 0) { $skipNote = "；跳过 $($skips.Count) 项活跃资源" }
+            Write-Host "[GC] 无需回收，工程干净（保留期 $GcRetentionDays 天$skipNote）。" -ForegroundColor Green
+        }
+        return
+    }
+    $sizeText = "{0:N2} MB" -f ($totalBytes / 1MB)
+    if (-not $Apply) {
+        Write-Host "[GC-PREVIEW] 可回收 $($targets.Count) 项 / $sizeText（保留期 $GcRetentionDays 天）" -ForegroundColor Cyan
+        foreach ($t in $targets) {
+            if ($t.Method -eq "branch") {
+                Write-Host ("  [{0}] {1}" -f $t.Kind, $t.Ref)
+            } else {
+                Write-Host ("  [{0}] {1}  {2:N2} MB" -f $t.Kind, (Get-RelPath $t.Path), ($t.Size / 1MB))
+            }
+        }
+        Write-Host "[GC-PREVIEW] 仅预览，未删除任何文件。执行清理请加 -Apply。" -ForegroundColor Yellow
+        if ($skips.Count -gt 0) {
+            Write-Host "[GC-PREVIEW] 另有 $($skips.Count) 项活跃资源将保留：" -ForegroundColor DarkCyan
+            foreach ($s in $skips) { Write-Host "  [KEEP] $s" -ForegroundColor DarkCyan }
+        }
+        return
+    }
+
+    $removed = 0
+    $failed = 0
+    $freed = [int64]0
+    foreach ($t in $targets) {
+        try {
+            switch ($t.Method) {
+                "worktree" {
+                    Invoke-QuietNative { git -C $root worktree remove --force $t.Path } | Out-Null
+                    if (Test-Path -LiteralPath $t.Path) { throw "worktree remove 未生效" }
+                }
+                "branch" {
+                    Invoke-QuietNative { git -C $root branch -d $t.Ref } | Out-Null
+                    $still = ((Invoke-QuietNative { git -C $root branch --list $t.Ref }) | Out-String).Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($still)) { throw "branch -d 未生效，可能仍有未合并提交" }
+                }
+                default {
+                    Remove-Item -LiteralPath $t.Path -Recurse -Force -ErrorAction Stop
+                }
+            }
+            $removed++
+            $freed += [int64]$t.Size
+            if (-not $Quiet) {
+                if ($t.Method -eq "branch") {
+                    Write-Host ("  [DEL] {0}: {1}" -f $t.Kind, $t.Ref) -ForegroundColor DarkGray
+                } else {
+                    Write-Host ("  [DEL] {0}: {1}" -f $t.Kind, (Get-RelPath $t.Path)) -ForegroundColor DarkGray
+                }
+            }
+        } catch {
+            $failed++
+            Write-Host ("  [KEEP] {0}: {1}（{2}）" -f $t.Kind, $t.Path, $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+    Invoke-QuietNative { git -C $root worktree prune } | Out-Null
+    if ($removed -gt 0 -or -not $Quiet) {
+        Write-Host ("[GC] 已回收 {0} 项 / {1:N2} MB，失败 {2} 项。" -f $removed, ($freed / 1MB), $failed) -ForegroundColor Green
+    }
+    if (-not $Quiet -and $skips.Count -gt 0) {
+        Write-Host "[GC] 跳过 $($skips.Count) 项活跃资源：" -ForegroundColor DarkCyan
+        foreach ($s in $skips) { Write-Host "  [SKIP] $s" -ForegroundColor DarkCyan }
+    }
+}
+
 switch ($Command) {
     "help" {
         Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
         Write-Host "  doctor          只读体检 8 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研/技能库）"
         Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话（含调研结构门禁）"
-        Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md"
+        Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md（含自动垃圾回收）"
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 自动解锁下波"
-        Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支`n"
+        Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支"
+        Write-Host "  gc              回收超期日志/旧备份/孤儿沙盒/已合并分支/构建缓存（默认预览，加 -Apply 才删除）`n"
     }
 
     "doctor" {
@@ -829,7 +1061,16 @@ $($rows -join "`n")
             }
         }
 
+        # 自动垃圾回收：仅在 main 与主仓库执行，保留期内的资源一律不动；-NoGC 可关闭
+        if (-not $NoGC) {
+            Invoke-GarbageCollection -Apply -Quiet
+        }
+
         Write-Host "[NEXT] $nextCmd`n" -ForegroundColor Yellow
+    }
+
+    "gc" {
+        Invoke-GarbageCollection -Apply:$Apply
     }
 
     "collect" {

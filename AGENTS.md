@@ -45,7 +45,14 @@
 2. 在 `context/SESSION_LOG.md` 顶部追加本次开发/排障摘要。
 3. 有新架构决定、坑点或环境变更时，更新 `context/DECISIONS.md` 或 `context/ENV.md`。
 
-#### 3. 新需求启动流
+#### 3. 本地垃圾回收（防磁盘与内存膨胀）
+- **自动回收**：`sync` 每次巡检结束自动清理超过保留期（默认 7 天）的本地垃圾，不产生 Git 提交。
+- **回收范围**：超期 `.ai/logs/*.log` 与 `backup-*` 目录、孤儿与废弃 Worktree 沙盒、已合并且任务卡已归档的 `feat/*` / `fix/*` 分支、被 `.gitignore` 忽略的构建与测试缓存（`__pycache__`、`.pytest_cache`、`dist`、`build` 等）。
+- **永久保留**：活跃任务（`READY` / `WAITING` / `RUNNING` / `READY_FOR_MERGE` / `BLOCKED`）的沙盒与分支、未合并分支、`docs/`、`context/`、`docs/archive/`、`.ai/logs/skill-gap.log`。
+- **手动入口**：`orchestrate.ps1 gc` 只预览清单，`gc -Apply` 立即清理；`sync -NoGC` 关闭当次自动回收。
+- **判定原则**：只删「可再生成」或「已合并且已归档」的本地文件，任何 tracked 文件不进入回收范围。
+
+#### 4. 新需求启动流
 - **M / L 级需求**（四步串行，前一步未冻结禁止进入下一步）：
   1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：每轮提 3 到 4 个带 `[A 推荐 / B 备选 / C 自定义]` 的问题，敲定输入输出、异常兜底、Out of Scope 与 MVE，获确认后写入 `01_INTENT.md`。执行标准见 [.ai/skills/grillme/SKILL.md](.ai/skills/grillme/SKILL.md)。
   2. **开源调研与取舍 (`docs/03_RESEARCH.md`)**：先把需求涉及的能力分成「业务核心自研 / 非业务通用必须复用 / 边界模糊薄适配」三类，非业务部分必须调研 2 到 3 个候选（含至少 1 个官方或事实标准），按 8 维打分并给出取舍结论与 Plan B，冻结为 `RC-xx`。先查 `docs/PROJECT_MAP.md` 已登记能力，能复用已有依赖的不许重复引入。执行标准见 [.ai/skills/research-open-source/SKILL.md](.ai/skills/research-open-source/SKILL.md)。

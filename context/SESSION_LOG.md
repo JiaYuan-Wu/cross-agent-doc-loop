@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-14 | Agent: WorkBuddy | 新增本地垃圾自动回收（gc）
+- **改动摘要**：① `orchestrate.ps1` 新增 `gc` 命令与 `Invoke-GarbageCollection`：回收超期 `.ai/logs/*.log`（`skill-gap.log` 除外）、`backup-*`、失效 `.squash_allowlist`、孤儿与废弃沙盒、已合并且已归档分支、被 ignore 的构建缓存；新增 `$GcRetentionDays`（7 天）等 3 个可调配置；② `sync` 末尾自动执行回收（`-NoGC` 可关），空仓库 `HEAD` 视同 `main`；③ `AGENTS.md` 增加「本地垃圾回收」规程，`docs/WORKFLOW_REF.md` 增加命令行、回收规则表与配置表，`docs/PROJECT_MAP.md` 更新 `.ai/logs` 回收策略；④ 技能模板同步并升 `v1.1.1`（`SKILL.md`、`protocol-details.md`、`ENV.md`、`DECISIONS.md` D-12、`CURRENT.md`）。
+- **验证结果**：临时仓库造齐六类垃圾后实测：`gc` 预览列出 6 项且不删除；`gc -Apply` 删除 6 项、失败 0 项；活跃任务沙盒 `T01`、未合并分支 `feat/T07-unmerged`、`skill-gap.log` 均保留；`feat/T08-merged` 与孤儿沙盒被回收；二次 `gc` 报「无需回收」；`sync` 静默回收无多余输出。全新项目 `init-project` 后 `doctor` 8 项 PASS，空仓库 `gc` 正常输出「工程干净」。冒烟目录与分支已清理。
+- **遗留 / 下一步**：真实业务端到端与 `README.md`、`docs/小白操作手册.md` 两份文档仍待完成。
+
 ## 2026-12-12 | Agent: WorkBuddy | 把项目演进回灌进 loop 技能模板
 - **改动摘要**：用户指出本项目骨架来自 `cross-agent-doc-loop` 技能，骨架级改动必须回到技能里，否则新项目初始化出来还是旧骨架。① 把本项目已验证的 `AGENTS.md`、`docs/WORKFLOW_REF.md`、`docs/PROJECT_MAP.md`、`.ai/scripts/orchestrate.ps1`、`.ai/scripts/research-probe.ps1` 与 `.ai/skills/`（5 个技能 + 索引）整体回灌到技能 `templates/`；② 新增模板版 `docs/03_RESEARCH.md`，含登记表、复制用模板段与 `RC-00` 工程脚本运行基线课题（PowerShell 5.1 原生 / PowerShell 7.4 / Python 3.11 三方对比），保证新项目开箱即过 `doctor` 第 7 项；③ 技能 `SKILL.md` 升 `v1.1.0`，`description` 与小白速查表补调研阶段、技能库、8 项体检；④ `references/protocol-details.md` 补目录职责、8 项 doctor、`dispatch` 调研门禁、技能库接力规则与调研 8 维速查；⑤ `init-project.ps1` 增加 9 个必备产物校验与两个脚本 AST 校验，占位符替换扩到全部 `.md`；⑥ 修正 `diagnosing-flow` 中硬编码的 `F:\codex-workspace\project-demo`，改为 `<主仓库根>`。
 - **验证结果**：在 `F:\codex-workspace\_loop-smoke-1212` 真实跑了一次 `init-project.ps1`：部署 35 个文件，`doctor` 8 项全 PASS（技能库识别 5 个技能），占位符全部替换成功。调研门禁双向实测：任务卡挂 `RC-99` 输出 `[BLOCKED] RC-99 未在 docs/03_RESEARCH.md 中找到` 退出码 1；改挂 `RC-00` 后自动分波建沙盒、输出会话名 `T01-调研门禁冒烟`、退出码 0。冒烟目录、Worktree 与分支已全部清理。
