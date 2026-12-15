@@ -17,7 +17,7 @@ S1 grillme            → S2 research-open-source → S3 writing-task-cards → 
 | S1 | `grillme` | 用户提出 M / L 级需求 | `01_INTENT.md` 四要素全部有明确答案且用户确认，无「待定」残留 |
 | S2 | `research-open-source` | S1 出口达成 | `03_RESEARCH.md` 中每个课题含 2 到 3 个候选对比、可选版本号、取舍结论与 Plan B |
 | S3 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡 `whitelist` 零重叠、`research_id` 可命中、`verify_cmd` 可独立跑通 |
-| S4 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、`git status` 无副产物 |
+| S4 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动已同步配套文档、`git status` 无副产物 |
 | S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位到具体根因并给出可执行修复命令 |
 
 交接契约：每个技能结束时，必须把下一阶段要用的产物写进对应文档，禁止只在聊天里口头交代。下游技能只读文档，不读聊天记录。
@@ -29,7 +29,7 @@ S1 grillme            → S2 research-open-source → S3 writing-task-cards → 
 | S1 | `grillme` | M / L 级需求启动，需要把模糊想法拷问到可执行 | 1.1 | [grillme/SKILL.md](grillme/SKILL.md) |
 | S2 | `research-open-source` | 用户提出新业务需求，或需要引入任何非业务核心能力 | 1.1 | [research-open-source/SKILL.md](research-open-source/SKILL.md) |
 | S3 | `writing-task-cards` | 契约冻结后，需要把需求拆成可并行的 `Txx` 任务卡 | 1.1 | [writing-task-cards/SKILL.md](writing-task-cards/SKILL.md) |
-| S4 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.1 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
+| S4 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.2 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
 | S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发 | 1.0 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
 
 ## 三、加载规则
@@ -67,6 +67,7 @@ next: <完成后应读的下一个技能名，末端写 diagnosing-flow>
 
 | 版本 | 日期 | 变更内容 |
 | :---: | :--- | :--- |
+| 1.2 | 2026-12-15 | `verification-before-done` 新增第 2.5 步配套文档核对，S4 出口判据补「用户可见改动已同步 `README.md` 与 `docs/小白操作手册.md`」 |
 | 1.1 | 2026-12-12 | 四个技能补齐 `stage` / `version` / `next` 元数据；`research-open-source` 增加证据采集脚本用法、对比表横排硬约束、S 级豁免规则；新增 `diagnosing-flow` 横切技能 |
 | 1.0 | 2026-12-11 | 建立技能库，首批四个技能与索引 |
 

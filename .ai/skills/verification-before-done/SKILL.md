@@ -2,7 +2,7 @@
 name: verification-before-done
 description: "子会话准备把 HANDOVER 标为 READY_FOR_MERGE 之前必须使用；主会话执行 collect 之前同样适用。用于确保每一条完成声明背后都有真实命令与真实输出。"
 stage: 4
-version: "1.1"
+version: "1.2"
 next: diagnosing-flow
 ---
 
@@ -23,6 +23,12 @@ next: diagnosing-flow
 1. 按任务卡第 4 节的验收标准，亲手走一遍最小可用路径。
 2. 把看到的实际结果写进 `HANDOVER.mve_evidence`，写成可复核的形式：命令 + 关键输出片段。
 3. 功能存在但走不通，等同于未完成。
+
+### 第 2.5 步：配套文档同步（用户可见改动必查）
+1. 本任务是否改动用户可见能力（命令、入口、配置项、依赖安装、对外行为、报错文案）？
+2. 若改动：`README.md` 与 `docs/小白操作手册.md` 是否已同步更新且写进 `whitelist`？两份文件首次创建时由本任务负责。
+3. 若未触发：在 `HANDOVER.context_notes` 写明「未触发配套文档，原因：仅内部改动」。
+4. 文档里的命令必须整段可复制运行，禁止写未实现的功能。
 
 ### 第 3 步：工作区洁净
 1. 执行 `git status --porcelain`。

@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-15 | Agent: WorkBuddy | 配套文档改为开发同步编写规范
+- **改动摘要**：① `AGENTS.md` 第四节第 6 条由一句话改为硬规则：改动用户可见能力的任务卡必须把 `README.md` 或 `docs/小白操作手册.md` 写进 `whitelist` 并在同一任务内同步更新，不得集中补写；写明内容分工、触发与不触发情形、禁止项、当前业务功能为 0 时由首个面向用户的任务创建初始版本，校验由 S4 执行、暂不加脚本门禁；② `.ai/skills/verification-before-done/SKILL.md` 新增第 2.5 步配套文档核对，版本由 1.1 升至 1.2，`INDEX.md` 同步 S4 出口判据与变更记录；③ `context/DECISIONS.md` 追加 D-13；④ 上游技能 `cross-agent-doc-loop` 模板同步升 v1.1.2，模板决策账本追加 D-13。
+- **验证结果**：模板与项目的 `AGENTS.md`、S4 技能、`INDEX.md` 逐项 diff 同源；`AGENTS.md` 15.7 KB 未逼近 24 KB 上限；`doctor` 8 项 PASS；`context/CURRENT.md` 在 100 行以内。本改动为规范层，未新增或修改脚本门禁。
+- **遗留 / 下一步**：两份文档文件本身暂不创建，待首个面向用户的业务任务同步产出；真实业务端到端流程仍未跑。
+
 ## 2026-12-14 | Agent: WorkBuddy | 新增本地垃圾自动回收（gc）
 - **改动摘要**：① `orchestrate.ps1` 新增 `gc` 命令与 `Invoke-GarbageCollection`：回收超期 `.ai/logs/*.log`（`skill-gap.log` 除外）、`backup-*`、失效 `.squash_allowlist`、孤儿与废弃沙盒、已合并且已归档分支、被 ignore 的构建缓存；新增 `$GcRetentionDays`（7 天）等 3 个可调配置；② `sync` 末尾自动执行回收（`-NoGC` 可关），空仓库 `HEAD` 视同 `main`；③ `AGENTS.md` 增加「本地垃圾回收」规程，`docs/WORKFLOW_REF.md` 增加命令行、回收规则表与配置表，`docs/PROJECT_MAP.md` 更新 `.ai/logs` 回收策略；④ 技能模板同步并升 `v1.1.1`（`SKILL.md`、`protocol-details.md`、`ENV.md`、`DECISIONS.md` D-12、`CURRENT.md`）。
 - **验证结果**：临时仓库造齐六类垃圾后实测：`gc` 预览列出 6 项且不删除；`gc -Apply` 删除 6 项、失败 0 项；活跃任务沙盒 `T01`、未合并分支 `feat/T07-unmerged`、`skill-gap.log` 均保留；`feat/T08-merged` 与孤儿沙盒被回收；二次 `gc` 报「无需回收」；`sync` 静默回收无多余输出。全新项目 `init-project` 后 `doctor` 8 项 PASS，空仓库 `gc` 正常输出「工程干净」。冒烟目录与分支已清理。
