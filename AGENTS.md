@@ -8,7 +8,7 @@
 
 ## 一、 核心红线（不可违背）
 
-1. **主分支只存文档与上下文**：`main` 分支仅允许提交 `docs/`、`context/`、`.ai/`、`AGENTS.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`.gitignore` 与 `.gitattributes`。写任何业务代码前，必须处于 `feat/Txx-*` 或 `fix/Txx-*` 隔离 Worktree 分支。
+1. **主分支只存文档与上下文**：`main` 分支仅允许提交 `docs/`、`context/`、`.ai/`、`AGENTS.md`、`README.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`.gitignore` 与 `.gitattributes`。写任何业务代码前，必须处于 `feat/Txx-*` 或 `fix/Txx-*` 隔离 Worktree 分支。
 2. **文件白名单绝对锁定**：子会话只允许修改任务卡 `whitelist` 列出的文件及该任务卡本身。**子会话严禁直接修改 `context/`**，以免多 Worktree 并发合并冲突；越界修改将被 `orchestrate.ps1 collect` 物理拦截。
 3. **禁止造假与敷衍**：严禁留 `TODO` 占位、严禁跳过测试（`.skip`）、严禁编造测试输出。合并脚本会亲自重跑 `verify_cmd` 校验。
 4. **安全与依赖红线**：严禁读写 `.env` 密钥文件；安装任何第三方依赖前，必须先在 `docs/02_SPEC.md` 调研并获用户明确确认。

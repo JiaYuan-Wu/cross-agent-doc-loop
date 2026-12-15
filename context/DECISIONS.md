@@ -35,7 +35,7 @@
   - `sync -NoGC` 可关闭当次自动回收；`gc` 与 `gc -Apply` 的语义在所有文档、`help` 与提示中保持一致。
 
 ## D-11：loop 技能是项目骨架的上游单一来源，骨架改动先改模板再回灌
-- **结论**：`cross-agent-doc-loop` 技能（`C:\Users\10319\.agents\skills\cross-agent-doc-loop`，经 `~/.workbuddy/skills/` 软链加载）是本项目骨架的上游来源。凡是骨架级改动（`AGENTS.md`、`.ai/scripts`、`.ai/hooks`、`.ai/skills`、`docs` 模板、`init-project.ps1`），必须先在技能 `templates/` 内改完，用临时目录跑通 `init-project.ps1` 与 `doctor`，再回灌到项目；禁止只改项目单侧。
+- **结论**：`cross-agent-doc-loop` 技能（`~/.agents/skills/cross-agent-doc-loop`，经 `~/.workbuddy/skills/` 软链加载）是本项目骨架的上游来源。凡是骨架级改动（`AGENTS.md`、`.ai/scripts`、`.ai/hooks`、`.ai/skills`、`docs` 模板、`init-project.ps1`），必须先在技能 `templates/` 内改完，用临时目录跑通 `init-project.ps1` 与 `doctor`，再回灌到项目；禁止只改项目单侧。
 - **原因**：只改项目会让新项目初始化出来仍是旧骨架，形成「本项目有调研门禁，新项目没有」的分裂。本次已按此路径完成回灌并端到端实测。
 - **细节约束**：
   - 技能 `templates/docs/03_RESEARCH.md` 内置 `RC-00` 工程脚本运行基线课题，保证新项目开箱即过 `doctor` 第 7 项；课题写的是「PowerShell 5.1 原生 vs PowerShell 7.4 vs Python 3.11」的真实取舍。
@@ -106,3 +106,9 @@
   4. 主会话收尾必须读取 `.ai/logs/skill-gap.log`，转入 `INDEX.md` 缺口表或补技能后清空，缺口记录不再只写不读。
 - **原因**：collect 打 tag 不更新 CURRENT 与 doctor 第 9 项形成死循环；依赖未满足或成环时原逻辑把整批当同组派发，实际并行执行且与文案矛盾；契约冻结是唯一没有可执行标准与门禁的阶段；缺口日志只写不读等于没记。
 - **边界**：`fix/*` 快速通道豁免契约与调研门禁，但仍受配置门禁约束；doctor 仍为 9 项，未新增体检项；模板内禁止写具体项目绝对路径。
+
+## D-17：GitHub 公开发布的仓库布局与脱敏边界
+- **结论**：公开仓库 `JiaYuan-Wu/cross-agent-doc-loop` 采用单仓库结构：根目录是当前项目骨架，`docs/skills/cross-agent-doc-loop/` 是技能包完整副本（`SKILL.md`、`references/`、`scripts/`、`templates/`）。`context/` 中的本机绝对路径与用户名统一脱敏为通用占位（`<仓库根目录>`、`<临时冒烟目录>`、`~/.agents/skills/cross-agent-doc-loop`）；技能副本 `SKILL.md` 的初始化示例改用 `$env:USERPROFILE` 通用路径。
+- **配套修订**：`README.md` 纳入 `main` 可直接提交的文档放行名单，`.ai/hooks/pre-commit` 的 `is_doc` 白名单与 `AGENTS.md` 红线 1 同步补入 `README.md`，上游技能模板同步修改并升 `v1.2.1`。技能包放在 `docs/skills/` 下，属于既有 `docs/*` 放行范围，无需为了入库技能改动门禁。
+- **原因**：公开仓库不能暴露本机用户名与目录结构；原规范要求 README 随开发同步编写，但钩子白名单不含 `README.md`，主会话直接补写 README 会被门禁拦截。
+- **边界**：门禁只对 `README.md` 放行，未放宽业务代码与密钥限制；`.ai/logs/`、`.workbuddy/`、`docs/STATE.md` 继续由 `.gitignore` 排除；仓库保持公开，暂未添加 LICENSE 文件。

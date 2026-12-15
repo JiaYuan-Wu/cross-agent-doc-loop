@@ -1,0 +1,202 @@
+# WORKFLOW_REF — 标准任务单模板与调度引擎 V3 详表
+
+> 本文件为 `AGENTS.md` 的按需查阅手册（拆分放置以防主规则文件体积触及 24 KB 截断上限）。拆解任务卡或排查调度引擎细节时阅读本文件。
+
+---
+
+## 一、 标准任务单模板（`docs/tasks/Txx-<slug>.md` 严禁擅自删改标记）
+
+外层围栏使用 4 个反引号，内部两个 JSON 块保持 3 个反引号，避免 Markdown 解析器提前截断。
+
+````markdown
+---
+task_id: T01
+title: <任务简明标题>
+wave: 1
+status: READY
+branch: feat/T01-slug
+---
+
+# [T01] <任务名称>
+
+## 1. 需求切片与防跑偏边界
+- **核心目标**：<2 句话明确范围>
+- **严禁事项**：<明确禁止顺手重构或改动的内容>
+
+## 2. 机器可读配置锁（脚本硬校验依据，严禁破坏 JSON 格式）
+<!-- TASK-CONFIG-START -->
+```json
+{
+  "depends_on": [],
+  "whitelist": [
+    "src/example/module.py",
+    "tests/test_module.py"
+  ],
+  "verify_cmd": "pytest tests/test_module.py",
+  "research_id": "RC-01"
+}
+```
+<!-- TASK-CONFIG-END -->
+
+`research_id` 取值规则：指向 `docs/03_RESEARCH.md` 中已冻结的 `RC-xx`；纯业务逻辑任务填 `"N/A"`；`fix/*` 快速通道可留空。`dispatch` 会校验该编号能否在调研报告中命中，命中失败直接 `BLOCKED`。
+
+## 3. 交付形式与必过测试案例
+- **对外接口/命令**：`<精确签名或 CLI 用法>`
+- **测试案例**：
+  - `TC-01`（正常主路径）：输入 `<X>` -> 期望 `<Y>`
+  - `TC-02`（边界/空值）：输入 `<边界值>` -> 期望 `<Z>`
+  - `TC-03`（异常容错）：模拟 `<异常>` -> 不崩溃，返回明确错误提示
+
+## 4. 最小可用期望 (MVE 人类 1 分钟验收底线)
+- **验收标准**：<用大白话写清跑完 verify_cmd 后应看到什么结果>
+
+---
+
+## 5. 交付回执与主进程交接指令（子会话完成后严格填写下方 JSON）
+<!-- HANDOVER-START -->
+```json
+{
+  "status": "PENDING",
+  "mve_passed": false,
+  "delivered_files": [],
+  "public_interface": "",
+  "mve_evidence": "",
+  "blockers": "",
+  "next_action": "",
+  "context_notes": ""
+}
+```
+<!-- HANDOVER-END -->
+````
+
+---
+
+## 二、 调度引擎 V3 接口规范（`orchestrate.ps1`）
+
+**引擎共 8 个命令：`dispatch`、`sync`、`collect`、`drop`、`doctor`、`gc`、`tag`、`help`。**
+
+### 1. 调用方式
+
+本机 PowerShell 执行策略会拦截直接运行的 `.ps1`，统一使用完整前缀调用：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help
+```
+
+### 2. 命令清单
+
+| 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
+| --- | --- | --- | --- |
+| `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印全部命令的简明用法 | 无 |
+| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 9 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口、`03_RESEARCH.md` 冻结区、技能库索引与元数据、`CURRENT.md` 版本号与主干最高 tag 一致；尚无 tag 时跳过第 9 项） | 无 |
+| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，依次过任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、`verify_cmd` 非空、`depends_on` 已归档）、契约门禁与调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，非 `fix/*` 任务要求 `docs/02_SPEC.md` 已冻结 |
+| `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
+| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
+| `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 确认后解除 Junction 映射并销毁指定任务沙盒与临时分支，完成后自动 `sync` | 执行后需输入 `y` 确认 |
+| `tag` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 tag` | 主会话直接提交到 `main` 后收尾：当前提交未带版本 tag 时，按主干最高 `vX.Y.Z` 取 patch 加一；若 `CURRENT.md` 版本行尚未改成新版本，自动补写并生成一条 `chore(release)` 收尾提交，再打新 tag | 主仓库在 `main` 且干净；当前提交已带 tag 则跳过 |
+| `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存）；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
+
+### 3. `collect` 的六道门禁
+
+全部通过才会合并；源码注释用「门禁 0 到 4」标记前置校验，终端用 `[1/6]` 到 `[6/6]` 标记整体步骤：
+
+1. **主仓库状态核验**（门禁 0）：必须在 `main` 分支且 `git status --porcelain` 为空。
+2. **沙盒漏提交检查**（门禁 1）：沙盒有未提交改动则拒绝合并。
+3. **交接回执完整性**（门禁 2）：`HANDOVER` JSON 缺失、`status` 不为 `READY_FOR_MERGE` 或 `mve_passed` 不为 `true` 则拒绝合并，且要求 `branch` 非空。
+4. **文件白名单物理核查**（门禁 3，`[1/6]`）：校对沙盒当前分支与任务卡一致，比对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截。
+5. **验收命令实测**（门禁 4，`[2/6]`）：在沙盒内亲自重跑 `verify_cmd`，退出码非 0 则拦截。
+6. **主干集成冒烟与防篡改归档**（`[3/6]`~`[6/6]`）：Squash 合并后、Commit 前在 `main` 跑 `$SmokeTestCmd`；归档任务卡保留 `main` 冻结的规则/白名单区，仅拼入沙盒 `HANDOVER` 回执，防止归档文档被篡改。合并前先确认 `context/CURRENT.md` 存在可更新的版本行；提交时同提交把版本号写成下一个 tag，提交成功后打该 tag；tag 失败直接报错退出并提示修复命令，不打印 `[DONE]`、不清理沙盒。
+
+合并方式为 `git merge --squash`，提交信息为 `feat(<Txx>): <标题> [门禁通过并已归档]`。
+
+**提交与 `pre-commit` 钩子的协作机制**：脚本在 Commit 前设置 `AI_SQUASH_MERGE=1`，并将门禁 3 核验的真实 Git 路径以纯 LF 写入 `.ai/logs/.squash_allowlist`。钩子同时校验变量与白名单才放行。任何分支统一拦截新增/修改密钥文件（`.env`、`*.key`、`*.pem` 等），删除密钥清理予以放行；在 `main` 用 `--no-renames -z` NUL 分隔读取暂存路径，并在提交 `docs/` 或 Squash 合并未含 `context/CURRENT.md` 时打印黄色软提醒。
+
+### 4. 引擎顶部可调配置（`orchestrate.ps1`）
+
+| 变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `$SharedDepDirs` | `@("node_modules", ".venv", "venv")` | 派发时通过 Windows Junction 零拷贝映射到沙盒的依赖目录 |
+| `$CopyEnvFiles` | `@(".env.test", ".env.example")` | 派发时复制到沙盒的测试环境文件，严禁把 `.env` 生产密钥加入 |
+| `$SmokeTestCmd` | `""` | Squash 合并后、Commit 提交前的主干冒烟命令，留空跳过 |
+| `$HeadlessAgentCmd` | `""` | 无头子会话命令模板，留空只建沙盒打印口令 |
+| `$StallMinutes` | `10` | `RUNNING` 日志超过该分钟数无更新则标记 `STALLED` |
+| `$GcRetentionDays` | `7` | 垃圾回收保留期，早于该天数的日志、备份、孤儿沙盒与构建缓存才会被清理 |
+| `$GcCacheNames` | `__pycache__`、`.pytest_cache`、`dist`、`build` 等 18 项 | 允许回收的构建/测试缓存目录名，仅当已被 `.gitignore` 忽略时才生效 |
+| `$GcBranchPrefixes` | `feat`、`fix` | 允许按「已合并且任务卡已归档」回收的分支前缀 |
+
+### 5. 垃圾回收规则（`gc` 与 `sync` 自动执行）
+
+| 类别 | 回收对象 | 判定条件 | 永久保留 |
+| :--- | :--- | :--- | :--- |
+| 运行时残留 | `.ai/logs/*.log`、`backup-*`、`.squash_allowlist` | 日志与备份早于保留期；allowlist 超过 1 天 | `skill-gap.log` |
+| 沙盒残留 | `../<repo>-wt-Txx` | 任务卡不存在或已归档，且沙盒无未提交改动；未注册目录需含 `.ai/scripts/orchestrate.ps1` 才认作本骨架产物 | 活跃任务沙盒（任何非归档状态） |
+| 分支残留 | `feat/Txx-*`、`fix/Txx-*` | 已合并进 `main` 且任务卡已归档 | 未合并分支（只提示，不删除） |
+| 构建缓存 | `__pycache__`、`.pytest_cache`、`dist`、`build` 等 | 被 `.gitignore` 忽略且最后修改早于保留期 | 任何 tracked 目录 |
+
+执行约束：
+1. 只在 `main` 分支、主仓库根目录执行；脚本检测到 Worktree 沙盒（`.git` 为文件）会直接拒绝运行。
+2. `gc` 默认只打印清单，不删除；`gc -Apply` 才执行。`sync` 每次巡检自动执行删除（可加 `-NoGC` 关闭）。
+3. 删除沙盒走 `git worktree remove --force` 并补 `git worktree prune`；删除分支走 `git branch -d`，失败即保留并打印原因。
+4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收。
+
+### 6. `fix/*` 小 Bug 快速通道规则
+2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务的 `research_id` 可留空，调研门禁与契约门禁自动豁免；任务卡自身的 `whitelist`、`verify_cmd` 等配置门禁仍然必须满足。
+
+### 7. 健壮性约定
+- 归档区历史同号任务会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除，防止跨迭代复用 `T01` 时提前解锁下游。
+- `sync` 先用 `git show-ref` 校验分支存在；外部命令统一走 `Invoke-QuietNative` 防止 PowerShell 5.1 `Stop` 模式因 stderr 误炸停。
+- `.gitattributes` 锁定 `.ai/hooks/pre-commit` 为 `eol=lf`。
+- `Update-ProjectMap` 通过 `<!-- MAP-TABLE-START -->` / `<!-- MAP-TABLE-END -->` 锚点局部更新表格，单元格统一单反斜杠转义竖线并压平换行。
+- **自动冲突分组**：`dispatch` 调用 `Get-ParallelGroups`，贪心分波。同波内白名单文件零重叠且无相互 `depends_on` 依赖，可并行；冲突排到后续波次。`dispatch` 先校验所有 `depends_on` 目标必须已归档，未满足直接 `BLOCKED` 并提示改 `WAITING`；成环同样 `BLOCKED`，不存在降级并行。
+- **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
+- **版本 tag（每次改动必递增）**：`collect` 在合并提交内同步写入 `context/CURRENT.md` 新版本号并打同号 tag，主会话直接提交到 `main` 后运行 `orchestrate.ps1 tag` 自动补写并打 tag。版本号只认 `main` 一处，会话不自定版本，不同内容禁止复用同一版本号，tag 失败禁止宣布完成。
+- **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
+- **垃圾回收**：`sync` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），主仓库不在 `main` 时整体跳过；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
+
+---
+
+## 三、 开源调研规范速查（`docs/03_RESEARCH.md`）
+
+> 完整执行标准见 [.ai/skills/research-open-source/SKILL.md](../.ai/skills/research-open-source/SKILL.md)，本节省略细节只做速查。
+
+### 1. 能力三分类（动手搜之前先分栏）
+
+| 分类 | 判定标准 | 处理 |
+| :--- | :--- | :--- |
+| 业务核心 | 换一家公司必须重写 | 自研，不调研 |
+| 非业务通用 | 换任何项目都要用，社区已有成熟实现 | 必须复用，禁止手搓 |
+| 边界模糊 | 通用部分 + 业务定制部分 | 复用库 + 写薄适配层 |
+
+### 2. 调研深度
+
+| 级别 | 场景 | 产物 |
+| :--- | :--- | :--- |
+| S | 官方已明确推荐，无备选争议 | 一段话结论 + 链接 |
+| M | 存在 2 个以上可选实现（默认） | 8 维对比表 + 取舍结论 |
+| L | 高风险集成（协议、迁移、性能） | 对比表 + 最小原型验证 |
+
+### 3. 8 维评分表
+
+`维护活跃度` / `社区证据` / `License` / `依赖与体积` / `集成成本` / `平台兼容（Windows + PowerShell 5.1）` / `锁定风险` / `安全与权限`。
+
+候选必须 2 到 3 个，且至少 1 个是官方或事实标准，至少 1 个是轻量替代。
+
+### 4. 门禁联动
+
+1. `doctor` 第 7 项校验 `docs/03_RESEARCH.md` 存在且至少一节含「**选用：**」结论。
+2. `dispatch` 校验任务卡 `research_id` 能在此文件命中，并对命中课题做结构校验：候选数量必须在 2 到 3 个之间、表必须横排、必须含「**选用：**」结论，任一不满足即 `BLOCKED`；缺 Plan B 只提示不阻断。
+3. 调研深度写 `S` 时豁免候选数量校验（官方已明确推荐、无备选争议的场景）。
+4. 客观指标（仓库地址、Star、License、最近提交、归档状态）用脚本一次采集，禁止手抄：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\research-probe.ps1 obra/superpowers github/spec-kit multica-ai/andrej-karpathy-skills
+```
+
+脚本输出可直接粘进对比表，人工只需补齐依赖体积、集成成本、平台兼容、锁定风险、安全权限五行。
+5. 调研报告只写结论与依据，禁止粘贴大段源码。
+
+### 5. 三条最容易踩的坑
+
+1. 自己手写 `ini` 解析、重试退避、日志轮转这类通用能力，标准库或成熟库早已覆盖。
+2. 只列 1 个候选就宣布「就用它」，把偏好包装成调研。
+3. 候选没有写 License。GPL / AGPL 有传染风险，闭源项目直接使用会产生合规问题。

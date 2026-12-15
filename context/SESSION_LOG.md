@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-15 | Agent: WorkBuddy | 公开发布整理：脱敏、技能包入库与 README 初版
+- **改动摘要**：① `context/` 中出现的本机路径与用户名脱敏为通用占位；② 上游技能 `cross-agent-doc-loop` 升 `v1.2.1`：`.ai/hooks/pre-commit` 的 `is_doc` 白名单与 `AGENTS.md` 红线 1 同步补入 `README.md`，修复规范要求同步写 README 与钩子拦截的冲突，模板与项目逐项 diff 同源；③ 技能包完整副本放入 `docs/skills/cross-agent-doc-loop/`（39 个文件），副本 `SKILL.md` 的初始化示例改为 `$env:USERPROFILE` 通用写法；④ 建立首版 `README.md` 与 `docs/小白操作手册.md`，更新 `docs/PROJECT_MAP.md` 与 `context/CURRENT.md`；⑤ 追加决策 D-17；提交后运行 `orchestrate.ps1 tag` 打 `v1.0.11`，并推送 GitHub 公开仓库 `JiaYuan-Wu/cross-agent-doc-loop` 的 `main` 与全部版本 tag。
+- **验证结果**：用仓库内技能副本对临时目录执行 `init-project.ps1`：部署 36 个文件，`doctor` 9 项 PASS（新建无 tag 仓库第 9 项按规则跳过），`sync` 正常；临时目录已清理。提交后项目 `doctor` 复跑 9 项 PASS。
+- **遗留 / 下一步**：真实业务端到端流程仍未跑；`README.md` 与 `docs/小白操作手册.md` 随后续功能同步维护。
+
 ## 2026-12-15 | Agent: WorkBuddy | 流程闭环加固（版本自动化闭环、派发门禁、契约技能、缺口回收）
 - **改动摘要**：① `orchestrate.ps1`：`collect` 合并前校验 `CURRENT.md` 版本行，合并提交内同步写入下一 tag 并打同号 tag，tag 失败报错退出且不打印 `[DONE]`；新增 `tag` 命令处理主会话直接提交后的版本补写与打 tag；`dispatch` 新增任务卡配置门禁（编号唯一、branch 匹配、whitelist 非空且禁通配、verify_cmd 非空、depends_on 全部已归档）、契约门禁（`02_SPEC.md` 无「待填写」且三节有内容）、循环依赖改 `BLOCKED`；② 新增 S3 技能 `freezing-spec`，阶段顺延 S1 到 S5，更新 `research-open-source`(1.2)、`writing-task-cards`(1.2)、`verification-before-done`(1.3)、`diagnosing-flow`(1.2) 与 `INDEX.md`(1.4)；③ `docs/02_SPEC.md` 模板改为依赖与许可清单；④ `AGENTS.md` 收尾增加缺口日志读取清空与 `tag` 命令使用，更新 `WORKFLOW_REF.md`、`PROJECT_MAP.md`、`ENV.md`、模板 `CURRENT.md`；⑤ 新增决策 D-16，上游技能升 `v1.2.0`。
 - **验证结果**：模板优先修改后在临时仓库端到端实测：`init-project.ps1` 部署 36 文件 + `doctor` 9 项 PASS（6 技能）；未冻结 SPEC 派发被 `[BLOCKED] 契约未冻结：docs/02_SPEC.md 仍含「待填写」占位` 拦截（退出码 1）；未归档依赖、通配白名单、空 `verify_cmd`、分支编号不匹配均被配置门禁拦截（退出码 1）；合法任务派发成功（沙盒 + 会话名 `T01-冒烟任务`）；模拟子会话完成后 `collect T01` 全流程通过（白名单/验收/归档/解锁 T02/`CURRENT.md` 自动写 `v1.0.1`/打 tag `v1.0.1`/清理沙盒与分支）；`doctor` 9 项 PASS；`tag` 命令两条路径（未预写版本生成 `chore(release)` 提交并打 tag、预写版本直接打 tag）与重复运行跳过均通过；`fix/*` 豁免契约与调研门禁通过。临时仓库与沙盒已清理。
@@ -28,8 +33,8 @@
 - **遗留 / 下一步**：真实业务端到端与 `README.md`、`docs/小白操作手册.md` 两份文档仍待完成。
 
 ## 2026-12-12 | Agent: WorkBuddy | 把项目演进回灌进 loop 技能模板
-- **改动摘要**：用户指出本项目骨架来自 `cross-agent-doc-loop` 技能，骨架级改动必须回到技能里，否则新项目初始化出来还是旧骨架。① 把本项目已验证的 `AGENTS.md`、`docs/WORKFLOW_REF.md`、`docs/PROJECT_MAP.md`、`.ai/scripts/orchestrate.ps1`、`.ai/scripts/research-probe.ps1` 与 `.ai/skills/`（5 个技能 + 索引）整体回灌到技能 `templates/`；② 新增模板版 `docs/03_RESEARCH.md`，含登记表、复制用模板段与 `RC-00` 工程脚本运行基线课题（PowerShell 5.1 原生 / PowerShell 7.4 / Python 3.11 三方对比），保证新项目开箱即过 `doctor` 第 7 项；③ 技能 `SKILL.md` 升 `v1.1.0`，`description` 与小白速查表补调研阶段、技能库、8 项体检；④ `references/protocol-details.md` 补目录职责、8 项 doctor、`dispatch` 调研门禁、技能库接力规则与调研 8 维速查；⑤ `init-project.ps1` 增加 9 个必备产物校验与两个脚本 AST 校验，占位符替换扩到全部 `.md`；⑥ 修正 `diagnosing-flow` 中硬编码的 `F:\codex-workspace\project-demo`，改为 `<主仓库根>`。
-- **验证结果**：在 `F:\codex-workspace\_loop-smoke-1212` 真实跑了一次 `init-project.ps1`：部署 35 个文件，`doctor` 8 项全 PASS（技能库识别 5 个技能），占位符全部替换成功。调研门禁双向实测：任务卡挂 `RC-99` 输出 `[BLOCKED] RC-99 未在 docs/03_RESEARCH.md 中找到` 退出码 1；改挂 `RC-00` 后自动分波建沙盒、输出会话名 `T01-调研门禁冒烟`、退出码 0。冒烟目录、Worktree 与分支已全部清理。
+- **改动摘要**：用户指出本项目骨架来自 `cross-agent-doc-loop` 技能，骨架级改动必须回到技能里，否则新项目初始化出来还是旧骨架。① 把本项目已验证的 `AGENTS.md`、`docs/WORKFLOW_REF.md`、`docs/PROJECT_MAP.md`、`.ai/scripts/orchestrate.ps1`、`.ai/scripts/research-probe.ps1` 与 `.ai/skills/`（5 个技能 + 索引）整体回灌到技能 `templates/`；② 新增模板版 `docs/03_RESEARCH.md`，含登记表、复制用模板段与 `RC-00` 工程脚本运行基线课题（PowerShell 5.1 原生 / PowerShell 7.4 / Python 3.11 三方对比），保证新项目开箱即过 `doctor` 第 7 项；③ 技能 `SKILL.md` 升 `v1.1.0`，`description` 与小白速查表补调研阶段、技能库、8 项体检；④ `references/protocol-details.md` 补目录职责、8 项 doctor、`dispatch` 调研门禁、技能库接力规则与调研 8 维速查；⑤ `init-project.ps1` 增加 9 个必备产物校验与两个脚本 AST 校验，占位符替换扩到全部 `.md`；⑥ 修正 `diagnosing-flow` 中硬编码的 `<仓库根目录>`，改为 `<主仓库根>`。
+- **验证结果**：在 `<临时冒烟目录>` 真实跑了一次 `init-project.ps1`：部署 35 个文件，`doctor` 8 项全 PASS（技能库识别 5 个技能），占位符全部替换成功。调研门禁双向实测：任务卡挂 `RC-99` 输出 `[BLOCKED] RC-99 未在 docs/03_RESEARCH.md 中找到` 退出码 1；改挂 `RC-00` 后自动分波建沙盒、输出会话名 `T01-调研门禁冒烟`、退出码 0。冒烟目录、Worktree 与分支已全部清理。
 - **遗留 / 下一步**：技能内的行为测试仍缺（`INDEX.md` 缺口表已记）；真实业务端到端与两份使用文档待做。
 
 ## 2026-12-12 | Agent: WorkBuddy | 技能库升级为接力结构并加固调研门禁

@@ -7,6 +7,7 @@
 
 | 路径 | 职责 | 状态 |
 | --- | --- | --- |
+| `README.md` | 仓库门面：项目定位、能力清单、3 步快速上手与已知限制 | 已建立 |
 | `AGENTS.md` / 多端入口指针 | 全局工程宪法与多 Agent 统一入口（国际+国内主流：`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`） | 已建立 |
 | `context/` | 跨 Agent 实时上下文（`CURRENT.md`、`DECISIONS.md`、`SESSION_LOG.md`、`ENV.md`） | 已建立 |
 | `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检一体化引擎 | 已建立 |
@@ -16,6 +17,8 @@
 | `.ai/logs/` | 并发子会话运行日志与技能缺口记录，已加入 `.gitignore`；`sync` 自动回收超过 7 天的日志与备份，`skill-gap.log` 永久保留 | 自动维护 |
 | `docs/03_RESEARCH.md` | 开源调研冻结区，M / L 级需求必须先落 `RC-xx` 课题（2 到 3 个候选对比 + 取舍结论）才能拆卡 | 已建立 |
 | `docs/` | 项目需求、契约、按需参考与任务流转总线（Docs BlackBoard） | 自动维护 |
+| `docs/小白操作手册.md` | 面向非编程用户的分步操作、整段可复制命令与常见报错处理 | 已建立 |
+| `docs/skills/cross-agent-doc-loop/` | `cross-agent-doc-loop` 技能包原件（`SKILL.md`、`references/`、`scripts/init-project.ps1`、`templates/`），可部署到任意新老项目 | 已建立 |
 
 ## 二、模块与接口登记表
 

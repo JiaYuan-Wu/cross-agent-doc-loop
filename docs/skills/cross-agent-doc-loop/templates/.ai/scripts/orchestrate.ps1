@@ -1,0 +1,1481 @@
+﻿<#
+.SYNOPSIS
+    V3 最终版：文档状态总线 + 多 Worktree 并发调度 + 硬门禁校验 + 自动解锁归档引擎
+.EXAMPLE
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01
+#>
+
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet("dispatch", "sync", "collect", "drop", "doctor", "gc", "tag", "help")]
+    [string]$Command = "help",
+
+    [Parameter(Position = 1)]
+    [string]$TargetTaskId,
+
+    [switch]$NoAutoMerge,
+
+    # gc 默认只预览；加 -Apply 才真正删除。sync 的自动回收固定走 Apply。
+    [switch]$Apply,
+    [switch]$NoGC
+)
+
+$ErrorActionPreference = "Stop"
+
+# PowerShell 5.1 中，外部命令写 stderr 即使 2>$null 也会在 Stop 模式下升级为终止异常。
+# 所有可能写 stderr 的外部命令统一走此函数，临时降级为 Continue，避免误炸停。
+function Invoke-QuietNative {
+    param([scriptblock]$ScriptBlock)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        return & $ScriptBlock 2>$null
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
+# ======================== 用户项目个性化配置区 ========================
+# 1. Worktree 启动时自动通过 Windows 目录联接秒复用的依赖目录（免重复 install）
+$SharedDepDirs = @("node_modules", ".venv", "venv")
+
+# 2. Worktree 启动时自动复制的测试环境变量文件（严禁放生产密钥 .env）
+$CopyEnvFiles = @(".env.test", ".env.example")
+
+# 3. 合并回 main 提交前自动执行的全量冒烟/回归命令（留空 "" 则跳过；如 "pytest" 或 "python evals/run.py"）
+$SmokeTestCmd = ""
+
+# 4. 可选：无头并发 CLI Agent 命令模板（留空 "" 则只建沙盒并打印一键口令）
+#    示例（Claude Code 熔断限 25 步）：
+#    $HeadlessAgentCmd = 'claude -p "{PROMPT}" --max-turns 25 --allowedTools "Edit,Write,Bash,Read"'
+$HeadlessAgentCmd = ""
+
+# 5. 日志无响应判定为 STALLED（疑似卡死）的超时分钟数
+$StallMinutes = 10
+# ======================================================================
+
+$RepoRoot = (Invoke-QuietNative { git rev-parse --show-toplevel })
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($RepoRoot)) {
+    Write-Host "[ERROR] 当前目录不在 Git 仓库内。" -ForegroundColor Red
+    exit 1
+}
+$RepoRoot = (Resolve-Path $RepoRoot).Path
+if (Test-Path (Join-Path $RepoRoot ".git") -PathType Leaf) {
+    Write-Host "[ERROR] 请切回主仓库根目录执行此脚本，勿在子 Worktree 内运行。" -ForegroundColor Red
+    exit 1
+}
+
+$RepoName   = Split-Path $RepoRoot -Leaf
+$ParentDir  = Split-Path $RepoRoot -Parent
+$TasksDir   = Join-Path $RepoRoot "docs\tasks"
+$ArchiveDir = Join-Path $RepoRoot "docs\archive"
+$StateFile  = Join-Path $RepoRoot "docs\STATE.md"
+$MapFile    = Join-Path $RepoRoot "docs\PROJECT_MAP.md"
+$SessionLogFile = Join-Path $RepoRoot "context\SESSION_LOG.md"
+$LogsDir    = Join-Path $RepoRoot ".ai\logs"
+
+# ---------------- 垃圾回收（gc）配置：只清可再生成或已失效的本地文件 ----------------
+# 保留天数：早于该天数的日志、备份、孤儿沙盒与构建缓存才会被回收
+$GcRetentionDays = 7
+# 构建/测试缓存目录名（仅当已被 .gitignore 忽略时才回收，源码目录一律不碰）
+$GcCacheNames = @(
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+    "coverage", ".nyc_output", "dist", "build", "release", "out", "artifacts",
+    "obj", ".next", ".nuxt", ".turbo", ".parcel-cache"
+)
+# 允许按「已合并且任务卡已归档」回收的分支前缀
+$GcBranchPrefixes = @("feat", "fix")
+
+# 所有终端提示与 STATE.md 下一步指令统一使用可直接复制的完整命令
+$RunPrefix  = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$RepoRoot\.ai\scripts\orchestrate.ps1`""
+
+# Markdown 表格单元格防呆：竖线转义，换行压成空格，避免撑坏表格列数
+function Format-MarkdownCell {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return "" }
+    $safe = $Text -replace '[\r\n]+', ' '
+    $safe = $safe -replace '\|', '\|'
+    return $safe
+}
+
+# 调研课题结构校验：防「只写一句话就算调研完成」的假门禁
+# 判定口径与 .ai/skills/research-open-source/SKILL.md 第四节完全一致
+function Test-ResearchSection {
+    param([string]$Content, [string]$Rid)
+
+    $result = @{ Ok = $false; Reason = ""; HasPlanB = $false; Candidates = 0 }
+
+    $pattern = '(?ms)^##\s+' + [regex]::Escape($Rid) + '\b(.*?)(?=^##\s|\z)'
+    $m = [regex]::Match($Content, $pattern)
+    if (-not $m.Success) {
+        $result.Reason = "未找到以「## $Rid」开头的课题段落"
+        return $result
+    }
+    $section = $m.Groups[1].Value
+    $result.HasPlanB = ($section -match 'Plan\s*B')
+
+    # S 级调研（官方已明确推荐、无备选争议）豁免候选数量校验
+    if ($section -match '(?m)^\s*[-*]\s*\*\*调研深度\*\*\s*[:：]\s*S\b') {
+        if ($section -match '\*\*选用[：:]') {
+            $result.Ok = $true
+        } else {
+            $result.Reason = "S 级课题缺少「**选用：**」结论"
+        }
+        return $result
+    }
+
+    # 候选数量：取段内第一条表格分隔行，按竖线数推列数，第一列为「维度」
+    $candidateCount = 0
+    foreach ($line in ($section -split '\r?\n')) {
+        if ($line -match '^\s*\|' -and $line -match ':---') {
+            $cells = @($line.Trim().Trim('|').Split('|'))
+            if ($cells.Count -ge 2) { $candidateCount = $cells.Count - 1 }
+            break
+        }
+    }
+    $result.Candidates = $candidateCount
+
+    if ($candidateCount -lt 2) {
+        $result.Reason = "对比表候选不足 2 个（当前 $candidateCount 个），或表格写成了候选在行的竖排"
+        return $result
+    }
+    if ($candidateCount -gt 3) {
+        $result.Reason = "对比表候选 $candidateCount 个，超出 3 个上限，请精简到 2 到 3 个"
+        return $result
+    }
+    if ($section -notmatch '\*\*选用[：:]') {
+        $result.Reason = "缺少「**选用：<方案> <版本>**」取舍结论"
+        return $result
+    }
+
+    $result.Ok = $true
+    return $result
+}
+
+# 契约冻结结构校验：防未填模板就拆卡派发（fix/* 快速通道豁免）
+function Test-SpecContent {
+    param([string]$Content)
+    if ([string]::IsNullOrWhiteSpace($Content)) {
+        return @{ Ok = $false; Reason = "docs/02_SPEC.md 不存在或为空" }
+    }
+    if ($Content -match '待填写') {
+        return @{ Ok = $false; Reason = "docs/02_SPEC.md 仍含「待填写」占位" }
+    }
+    foreach ($sec in @('冻结的数据模型', '冻结的接口签名', '错误码约定')) {
+        $m = [regex]::Match($Content, '(?ms)^##\s+[^\r\n]*' + [regex]::Escape($sec) + '[^\r\n]*\r?\n(.*?)(?=^##\s|\z)')
+        if (-not $m.Success) {
+            return @{ Ok = $false; Reason = "docs/02_SPEC.md 缺少「$sec」章节" }
+        }
+        $body = ($m.Groups[1].Value -replace '[#>\-\*\s`|:]', '').Trim()
+        if ($body.Length -lt 4) {
+            return @{ Ok = $false; Reason = "docs/02_SPEC.md「$sec」章节内容为空" }
+        }
+    }
+    return @{ Ok = $true; Reason = "" }
+}
+
+function Extract-JsonSection {
+    param([string]$Content, [string]$StartTag, [string]$EndTag)
+    $pattern = "(?s)$([regex]::Escape($StartTag)).*?```json\s*(.*?)\s*```.*?$([regex]::Escape($EndTag))"
+    if ($Content -match $pattern) {
+        try {
+            return ($Matches[1] | ConvertFrom-Json)
+        } catch {
+            Write-Host "[WARN] 解析 $StartTag JSON 失败: $_" -ForegroundColor Yellow
+            return $null
+        }
+    }
+    return $null
+}
+
+function Parse-TaskDoc {
+    param([string]$FilePath)
+    $raw = Get-Content $FilePath -Raw -Encoding UTF8
+    $info = [ordered]@{
+        file_path = $FilePath
+        file_name = (Split-Path $FilePath -Leaf)
+        task_id   = ""
+        title     = ""
+        wave      = "1"
+        status    = "UNKNOWN"
+        branch    = ""
+        config    = $null
+        handover  = $null
+    }
+
+    if ($raw -match '(?s)^---\r?\n(.*?)\r?\n---') {
+        foreach ($line in ($Matches[1] -split '\r?\n')) {
+            if ($line -match '^([a-z_]+):\s*(.+)$') {
+                $k = $Matches[1].Trim()
+                $v = ($Matches[2] -replace '\s+#.*$', '').Trim()
+                if ($info.Contains($k)) { $info[$k] = $v }
+            }
+        }
+    }
+    $info.config   = Extract-JsonSection -Content $raw -StartTag "<!-- TASK-CONFIG-START -->" -EndTag "<!-- TASK-CONFIG-END -->"
+    $info.handover = Extract-JsonSection -Content $raw -StartTag "<!-- HANDOVER-START -->"    -EndTag "<!-- HANDOVER-END -->"
+    return [PSCustomObject]$info
+}
+
+# ---------- 自动并行分组：读 whitelist 与 depends_on，贪心分波 ----------
+# 规则：同波内白名单零重叠、且任务之间无 depends_on 依赖；否则排到后续波次。
+function Get-TaskFiles {
+    param($Doc)
+    $files = @()
+    if ($Doc.config -and $Doc.config.whitelist) {
+        foreach ($w in $Doc.config.whitelist) {
+            $norm = ($w.ToString() -replace '\\', '/') -replace '^\./', ''
+            $files += $norm.ToLower()
+        }
+    }
+    return $files
+}
+
+function Get-ParallelGroups {
+    param([array]$Docs)
+    $remaining = @($Docs)
+    $groups = @()
+    $doneIds = New-Object 'System.Collections.Generic.HashSet[string]'
+    $guard = 0
+    while ($remaining.Count -gt 0 -and $guard -lt 100) {
+        $guard++
+        $current = @()
+        $currentFiles = New-Object 'System.Collections.Generic.HashSet[string]'
+        $nextRound = @()
+
+        foreach ($d in $remaining) {
+            # 依赖必须全部在前序波次完成，否则留到下一轮
+            $depsReady = $true
+            if ($d.config -and $d.config.depends_on) {
+                foreach ($dep in @($d.config.depends_on)) {
+                    if (-not $doneIds.Contains($dep.ToString().ToUpper())) {
+                        $depsReady = $false
+                        break
+                    }
+                }
+            }
+            if (-not $depsReady) {
+                $nextRound += $d
+                continue
+            }
+
+            # 白名单与当前波已占文件零重叠，有重叠则留到下一轮
+            $files = @(Get-TaskFiles -Doc $d)
+            $conflict = $false
+            foreach ($f in $files) {
+                if ($currentFiles.Contains($f)) {
+                    $conflict = $true
+                    break
+                }
+            }
+            if ($conflict) {
+                $nextRound += $d
+                continue
+            }
+
+            foreach ($f in $files) { [void]$currentFiles.Add($f) }
+            $current += $d
+        }
+
+        if ($current.Count -eq 0) {
+            # 无法推进说明存在循环依赖：直接拒绝，禁止降级为并行或整批同时派发
+            Write-Host ("[BLOCKED] 任务存在循环依赖，无法分波: " + (($remaining | ForEach-Object { $_.task_id }) -join ", ")) -ForegroundColor Red
+            return $null
+        }
+
+        $groups += ,@($current)
+        foreach ($d in $current) { [void]$doneIds.Add($d.task_id.ToUpper()) }
+        $remaining = @($nextRound)
+    }
+    if ($remaining.Count -gt 0) {
+        Write-Host ("[BLOCKED] 分波超过保护上限，剩余任务: " + (($remaining | ForEach-Object { $_.task_id }) -join ", ")) -ForegroundColor Red
+        return $null
+    }
+    return ,$groups
+}
+
+# ---------- 自动版本 tag：版本号只认 main 主干，合并成功后 patch 自动加一 ----------
+# 从仓库最高 vX.Y.Z 递增，返回新 tag 名；无历史 tag 时用 v1.0.1 起步（v1.0.0 为宪法基线）
+function Get-NextVersionTag {
+    $tags = @(Invoke-QuietNative { git tag -l "v*" })
+    $major = 1; $minor = 0; $patch = 0
+    foreach ($t in $tags) {
+        $tv = "$t".Trim()
+        if ($tv -match '^v(\d+)\.(\d+)\.(\d+)$') {
+            $a = [int]$Matches[1]; $b = [int]$Matches[2]; $c = [int]$Matches[3]
+            if (($a -gt $major) -or ($a -eq $major -and $b -gt $minor) -or ($a -eq $major -and $b -eq $minor -and $c -gt $patch)) {
+                $major = $a; $minor = $b; $patch = $c
+            }
+        }
+    }
+    return "v$major.$minor.$($patch + 1)"
+}
+
+function New-VersionTag {
+    param([string]$Tag, [string]$TaskId)
+    if ([string]::IsNullOrWhiteSpace($Tag)) { $Tag = Get-NextVersionTag }
+    Invoke-QuietNative { git tag -a $Tag -m "feat: $TaskId 合并提交后自动递增版本" } | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "[ERROR] 版本 tag $Tag 创建失败，未收尾。请手动执行: git tag -a $Tag -m `"feat: $TaskId 合并提交后自动递增版本`" 后重跑 doctor。" -ForegroundColor Red
+        return $false
+    }
+    Write-Host "  [TAG] 主干版本已自动递增至 $Tag" -ForegroundColor Green
+    return $true
+}
+
+# 把 context/CURRENT.md 的版本行改成指定 tag；行缺失返回 $false
+function Update-CurrentVersionFile {
+    param([string]$Tag)
+    $curFile = Join-Path $RepoRoot "context\CURRENT.md"
+    if (-not (Test-Path $curFile)) { return $false }
+    $raw = Get-Content $curFile -Raw -Encoding UTF8
+    $pattern = '(\*\*当前版本\s*tag\*\*[：:]\s*)`v\d+\.\d+\.\d+`'
+    if ($raw -notmatch $pattern) { return $false }
+    $updated = [regex]::Replace($raw, $pattern, { param($m) $m.Groups[1].Value + '`' + $Tag + '`' })
+    [IO.File]::WriteAllText($curFile, $updated, (New-Object Text.UTF8Encoding($false)))
+    return $true
+}
+
+# ---------- 自动合并：sync 巡检发现 READY_FOR_MERGE 时自动跑 collect ----------
+# 通过 -NoAutoMerge 开关阻断 collect 末尾 sync 的递归回环
+function Invoke-AutoMergeReady {
+    param([array]$ReadyIds)
+    foreach ($rid in $ReadyIds) {
+        Write-Host "[AUTO-MERGE] 检测到任务 $rid 已完成验证，自动执行门禁合并..." -ForegroundColor Magenta
+        & $PSCommandPath collect $rid -NoAutoMerge
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[AUTO-MERGE] 任务 $rid 自动合并未通过门禁或被打断，停止后续自动合并。" -ForegroundColor Yellow
+            return
+        }
+    }
+}
+
+function Init-WorktreeEnv {
+    param([string]$WtPath)
+    # 1. 创建目录联接（Junction），零拷贝、免管理员权限复用依赖目录
+    foreach ($dir in $SharedDepDirs) {
+        $src = Join-Path $RepoRoot $dir
+        $dst = Join-Path $WtPath $dir
+        if ((Test-Path $src -PathType Container) -and (-not (Test-Path $dst))) {
+            Invoke-QuietNative { cmd /c mklink /J "`"$dst`"" "`"$src`"" } | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "  [ENV] 已零拷贝映射依赖目录: $dir" -ForegroundColor DarkCyan
+            }
+        }
+    }
+    # 2. 复制测试环境文件
+    foreach ($ef in $CopyEnvFiles) {
+        $src = Join-Path $RepoRoot $ef
+        $dst = Join-Path $WtPath $ef
+        if ((Test-Path $src -PathType Leaf) -and (-not (Test-Path $dst))) {
+            Copy-Item -Path $src -Destination $dst -Force
+            Write-Host "  [ENV] 已复制测试配置文件: $ef" -ForegroundColor DarkCyan
+        }
+    }
+}
+
+function Remove-WorktreeSafely {
+    param([string]$WtPath)
+    if (-not (Test-Path $WtPath)) { return }
+    # 关键安全动作：先用 rmdir 解除 Junction 映射，防止删除 Worktree 时误伤主仓库依赖
+    foreach ($dir in $SharedDepDirs) {
+        $dst = Join-Path $WtPath $dir
+        if (Test-Path $dst) {
+            $item = Get-Item $dst -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                Invoke-QuietNative { cmd /c rmdir "`"$dst`"" } | Out-Null
+            }
+        }
+    }
+    git worktree remove --force $WtPath
+}
+
+function Get-ArchivedTaskIds {
+    $ids = New-Object System.Collections.Generic.HashSet[string]
+    if (Test-Path $ArchiveDir) {
+        Get-ChildItem -Path $ArchiveDir -Filter "T*.md" -Recurse | ForEach-Object {
+            if ($_.BaseName -match '^(T\d+)') { [void]$ids.Add($Matches[1].ToUpper()) }
+        }
+    }
+    if (Test-Path $TasksDir) {
+        Get-ChildItem -Path $TasksDir -Filter "T*.md" | ForEach-Object {
+            $d = Parse-TaskDoc -FilePath $_.FullName
+            if ($d.status -eq "ARCHIVED" -and $d.task_id) { [void]$ids.Add($d.task_id.ToUpper()) }
+        }
+    }
+    # 跨迭代复用 Txx 编号时，归档区旧任务号不得误判本轮同号任务已完成
+    if (Test-Path $TasksDir) {
+        Get-ChildItem -Path $TasksDir -Filter "T*.md" | ForEach-Object {
+            $d = Parse-TaskDoc -FilePath $_.FullName
+            if ($d.task_id -and $d.status -ne "ARCHIVED") { [void]$ids.Remove($d.task_id.ToUpper()) }
+        }
+    }
+    return $ids
+}
+
+function Unlock-DependentTasks {
+    if (-not (Test-Path $TasksDir)) { return @() }
+    # PowerShell 会把集合返回值按管道枚举，单元素会退化为字符串，必须显式收成数组
+    $archived = @(Get-ArchivedTaskIds)
+    $unlocked = @()
+
+    Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
+        $doc = Parse-TaskDoc -FilePath $_.FullName
+        if ($doc.status -ne "WAITING") { return }
+
+        $deps = @()
+        if ($doc.config -and $doc.config.depends_on) { $deps = @($doc.config.depends_on) }
+        $allMet = $true
+        foreach ($dep in $deps) {
+            if (-not $archived.Contains($dep.ToString().ToUpper())) {
+                $allMet = $false
+                break
+            }
+        }
+
+        if ($allMet) {
+            $raw = Get-Content $_.FullName -Raw -Encoding UTF8
+            $updated = $raw -replace '(?m)^status:\s*WAITING\b', 'status: READY'
+            Set-Content -Path $_.FullName -Value $updated -Encoding UTF8
+            $unlocked += $doc.task_id
+            Write-Host "  [UNLOCKED] $($doc.task_id) 前置依赖已全部归档，自动解锁为 READY！" -ForegroundColor Green
+        }
+    }
+    return $unlocked
+}
+
+function Update-ProjectMap {
+    param($Doc)
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
+    if (-not (Test-Path $MapFile)) {
+        $header = "# PROJECT_MAP — 项目模块与接口地图`n`n<!-- MAP-TABLE-START -->`n| 归档日期 | 任务号 | 核心模块与交付文件 | 对外暴露接口 / 能力摘要 |`n| :--- | :--- | :--- | :--- |`n<!-- MAP-TABLE-END -->`n"
+        [IO.File]::WriteAllText($MapFile, $header, $utf8NoBom)
+    }
+    $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
+    $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { $Doc.title }
+    $filesCell = Format-MarkdownCell $files
+    $ifaceCell = Format-MarkdownCell $iface
+    $row = "| $(Get-Date -Format 'yyyy-MM-dd') | ``$($Doc.task_id)`` | ``$filesCell`` | $ifaceCell |"
+
+    $existing = Get-Content $MapFile -Raw -Encoding UTF8
+    if ($existing -match '(?s)(<!-- MAP-TABLE-START -->)(.*?)(<!-- MAP-TABLE-END -->)') {
+        $startTag = $Matches[1]
+        $innerRaw = $Matches[2]
+        $endTag   = $Matches[3]
+        $innerLines = ($innerRaw -split '\r?\n') | Where-Object {
+            -not [string]::IsNullOrWhiteSpace($_) -and ($_ -notmatch '暂无业务模块')
+        }
+        $updatedInner = ($innerLines + $row) -join "`n"
+        $replacement = "$startTag`n$updatedInner`n$endTag"
+        $updated = [regex]::Replace($existing, '(?s)<!-- MAP-TABLE-START -->.*?<!-- MAP-TABLE-END -->', { param($m) $replacement })
+        [IO.File]::WriteAllText($MapFile, $updated, $utf8NoBom)
+    } else {
+        Add-Content -Path $MapFile -Value $row -Encoding UTF8
+    }
+    Write-Host "  [MAP] 已自动更新项目现状地图: docs/PROJECT_MAP.md" -ForegroundColor DarkCyan
+}
+
+function Update-SessionLog {
+    param($Doc)
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
+    $contextDir = Split-Path $SessionLogFile -Parent
+    if (-not (Test-Path $contextDir)) {
+        New-Item -ItemType Directory -Force -Path $contextDir | Out-Null
+    }
+    if (-not (Test-Path $SessionLogFile)) {
+        $header = "# SESSION_LOG — 跨 Agent 开发与交接流水账`n`n> 按时间倒序记录。每次有效开发、排障或 collect 归档收尾时追加一条。`n"
+        [IO.File]::WriteAllText($SessionLogFile, $header, $utf8NoBom)
+    }
+
+    $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
+    $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { "无" }
+    $notes = if ($Doc.handover -and $Doc.handover.context_notes) { $Doc.handover.context_notes } else { "无" }
+    $nextAct = if ($Doc.handover -and $Doc.handover.next_action) { $Doc.handover.next_action } else { "运行 sync 检查后续波次" }
+    $entry = @"
+## $(Get-Date -Format 'yyyy-MM-dd HH:mm') | Agent: Sub-Agent ($($Doc.task_id)) | 归档 $($Doc.title)
+- **改动摘要**：交付文件 ``$files``；对外接口：$iface
+- **交接与坑点备注**：$notes
+- **验证结果**：门禁 3 白名单与门禁 4 `verify_cmd` 实测通过，已 Squash 合并至 ``main``。
+- **遗留 / 下一步**：$nextAct
+"@
+
+    $existing = Get-Content $SessionLogFile -Raw -Encoding UTF8
+    $firstSection = $existing.IndexOf("`n## ")
+    if ($firstSection -ge 0) {
+        $updated = $existing.Insert($firstSection + 1, "$entry`n`n")
+    } else {
+        $updated = $existing.TrimEnd() + "`n`n$entry`n"
+    }
+    [IO.File]::WriteAllText($SessionLogFile, $updated, $utf8NoBom)
+    Write-Host "  [CONTEXT] 已自动追加交接流水账: context/SESSION_LOG.md" -ForegroundColor DarkCyan
+}
+
+# ---------------- 垃圾回收：日志/备份/孤儿沙盒/孤立分支/构建缓存 ----------------
+# 设计原则：只回收「可再生成」或「已合并且任务已归档」的本地文件；默认预览，-Apply 才删除。
+# 活跃任务（READY/WAITING/RUNNING/READY_FOR_MERGE/BLOCKED）的沙盒与分支永不回收。
+function Invoke-GarbageCollection {
+    param(
+        [switch]$Apply,
+        [switch]$Quiet
+    )
+
+    $cutoff = (Get-Date).AddDays(-$GcRetentionDays)
+    $root = (Resolve-Path $RepoRoot).Path
+    $repoLeaf = Split-Path $root -Leaf
+    $parentDir = Split-Path $root -Parent
+    $targets = New-Object System.Collections.ArrayList
+    $skips = New-Object System.Collections.ArrayList
+
+    function Add-Target {
+        param([string]$Path, [string]$Kind, [string]$Method, [string]$Ref = "")
+        if (-not (Test-Path -LiteralPath $Path)) { return }
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($null -eq $item) { return }
+        $size = [int64]0
+        if ($item.PSIsContainer) {
+            $sum = (Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction SilentlyContinue |
+                Measure-Object -Property Length -Sum).Sum
+            if ($null -ne $sum) { $size = [int64]$sum }
+        } else {
+            $size = [int64]$item.Length
+        }
+        [void]$targets.Add([pscustomobject]@{ Path = $Path; Kind = $Kind; Method = $Method; Ref = $Ref; Size = $size })
+    }
+
+    function Get-RelPath {
+        param([string]$Path)
+        $full = [IO.Path]::GetFullPath($Path)
+        $prefix = $root.TrimEnd('\') + '\'
+        if ($full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            return $full.Substring($prefix.Length)
+        }
+        return $full
+    }
+
+    # 0) 只在主干执行，避免在沙盒内误删共享资源（空仓库首次提交前 HEAD 为游离状态，视同 main）
+    $branch = ((Invoke-QuietNative { git -C $root rev-parse --abbrev-ref HEAD }) | Out-String).Trim()
+    if ($branch -ne "main" -and $branch -ne "HEAD") {
+        if (-not $Quiet) { Write-Host "[GC-SKIP] 当前分支为 '$branch'，垃圾回收仅在 main 执行。" -ForegroundColor Yellow }
+        return
+    }
+
+    # 1) 超期会话日志与 -Force 备份；skill-gap.log 属长期缺口记录，永不回收
+    if (Test-Path $LogsDir) {
+        Get-ChildItem -LiteralPath $LogsDir -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff -and $_.Name -like "*.log" -and $_.Name -ne "skill-gap.log" } |
+            ForEach-Object { Add-Target $_.FullName "超期日志" "file" }
+        Get-ChildItem -LiteralPath $LogsDir -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff -and $_.Name -like "backup-*" } |
+            ForEach-Object { Add-Target $_.FullName "旧备份" "file" }
+        $allow = Join-Path $LogsDir ".squash_allowlist"
+        if ((Test-Path $allow) -and ((Get-Item $allow -Force).LastWriteTime -lt (Get-Date).AddDays(-1))) {
+            Add-Target $allow "失效合并凭据" "file"
+        }
+    }
+
+    # 2) 活跃任务号集合：这些任务的沙盒与分支一律保留
+    $activeIds = @{}
+    $busyStatus = @("READY", "WAITING", "RUNNING", "READY_FOR_MERGE", "BLOCKED")
+    if (Test-Path $TasksDir) {
+        Get-ChildItem -LiteralPath $TasksDir -Filter "T*.md" -File | ForEach-Object {
+            $doc = Parse-TaskDoc -FilePath $_.FullName
+            if (-not [string]::IsNullOrWhiteSpace($doc.task_id)) {
+                $activeIds["$($doc.task_id)".ToUpper()] = "$($doc.status)".ToUpper()
+            }
+        }
+    }
+
+    # 3) 孤儿与废弃沙盒（同级目录 <repo>-wt-Txx）
+    $registered = @{}
+    $wtRaw = ((Invoke-QuietNative { git -C $root worktree list --porcelain }) | Out-String)
+    foreach ($line in ($wtRaw -split '\r?\n')) {
+        if ($line -match '^worktree\s+(.+)$') {
+            $p = $Matches[1].Trim().Replace('/', '\').TrimEnd('\')
+            $registered[$p.ToLower()] = $true
+        }
+    }
+    if (Test-Path $parentDir) {
+        $wtPattern = "(?i)^" + [regex]::Escape($repoLeaf) + "-wt-T\d+$"
+        Get-ChildItem -LiteralPath $parentDir -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match $wtPattern } |
+            ForEach-Object {
+                $dir = $_
+                $tid = ($dir.Name -replace ("(?i)^" + [regex]::Escape($repoLeaf) + "-wt-"), "").ToUpper()
+                if ($activeIds.ContainsKey($tid) -and ($busyStatus -contains $activeIds[$tid])) {
+                    [void]$skips.Add("$($dir.Name)（任务 $tid 仍为 $($activeIds[$tid])）")
+                    return
+                }
+                $key = $dir.FullName.Replace('/', '\').TrimEnd('\').ToLower()
+                if ($registered.ContainsKey($key)) {
+                    $dirty = ((Invoke-QuietNative { git -C $dir.FullName status --porcelain }) | Out-String).Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($dirty)) {
+                        [void]$skips.Add("$($dir.Name)（沙盒有未提交改动）")
+                        return
+                    }
+                    Add-Target $dir.FullName "废弃沙盒" "worktree"
+                } elseif (Test-Path (Join-Path $dir.FullName ".ai\scripts\orchestrate.ps1")) {
+                    # 未注册且确属本骨架产物才清理，避免误删同名用户目录
+                    Add-Target $dir.FullName "孤儿沙盒" "file"
+                }
+            }
+    }
+
+    # 4) 已合并且任务卡已归档的孤立分支；未合并分支只提示不动
+    $mergedRaw = ((Invoke-QuietNative { git -C $root branch --merged main "--format=%(refname:short)" }) | Out-String)
+    foreach ($line in ($mergedRaw -split '\r?\n')) {
+        $bn = $line.Trim()
+        if ($bn -match '^(feat|fix)/(T\d+)-') { $tid = $Matches[2].ToUpper() } else { continue }
+        if ($activeIds.ContainsKey($tid) -and ($busyStatus -contains $activeIds[$tid])) { continue }
+        [void]$targets.Add([pscustomobject]@{ Path = "(branch) $bn"; Kind = "已合并分支"; Method = "branch"; Ref = $bn; Size = [int64]0 })
+    }
+    $allBranchRaw = ((Invoke-QuietNative { git -C $root branch --format="%(refname:short)" }) | Out-String)
+    foreach ($line in ($allBranchRaw -split '\r?\n')) {
+        $bn = $line.Trim()
+        if ($bn -match '^(feat|fix)/(T\d+)-') {
+            $mergedHit = @($targets | Where-Object { $_.Method -eq "branch" -and $_.Ref -eq $bn }).Count -gt 0
+            if (-not $mergedHit) { [void]$skips.Add("$bn（未合并到 main，保留）") }
+        }
+    }
+
+    # 5) 已被 git 忽略的构建与测试缓存，超过保留期才删；tracked 目录一律不动
+    $ignoredText = ((Invoke-QuietNative { git -C $root -c core.quotepath=false ls-files --others --ignored --exclude-standard --directory }) | Out-String)
+    foreach ($rel in ($ignoredText -split '\r?\n')) {
+        $item = $rel.Trim().TrimEnd('/')
+        if ([string]::IsNullOrWhiteSpace($item)) { continue }
+        $leaf = Split-Path $item -Leaf
+        if ($GcCacheNames -notcontains $leaf) { continue }
+        $full = Join-Path $root $item
+        if (-not (Test-Path -LiteralPath $full)) { continue }
+        $info = Get-Item -LiteralPath $full -Force
+        if ($info.PSIsContainer -and $info.LastWriteTime -lt $cutoff) {
+            Add-Target $full "构建缓存" "file"
+        }
+    }
+
+    # 6) 预览或执行
+    $totalBytes = [int64]0
+    foreach ($t in $targets) { $totalBytes += $t.Size }
+    if ($targets.Count -eq 0) {
+        if (-not $Quiet) {
+            $skipNote = ""
+            if ($skips.Count -gt 0) { $skipNote = "；跳过 $($skips.Count) 项活跃资源" }
+            Write-Host "[GC] 无需回收，工程干净（保留期 $GcRetentionDays 天$skipNote）。" -ForegroundColor Green
+        }
+        return
+    }
+    $sizeText = "{0:N2} MB" -f ($totalBytes / 1MB)
+    if (-not $Apply) {
+        Write-Host "[GC-PREVIEW] 可回收 $($targets.Count) 项 / $sizeText（保留期 $GcRetentionDays 天）" -ForegroundColor Cyan
+        foreach ($t in $targets) {
+            if ($t.Method -eq "branch") {
+                Write-Host ("  [{0}] {1}" -f $t.Kind, $t.Ref)
+            } else {
+                Write-Host ("  [{0}] {1}  {2:N2} MB" -f $t.Kind, (Get-RelPath $t.Path), ($t.Size / 1MB))
+            }
+        }
+        Write-Host "[GC-PREVIEW] 仅预览，未删除任何文件。执行清理请加 -Apply。" -ForegroundColor Yellow
+        if ($skips.Count -gt 0) {
+            Write-Host "[GC-PREVIEW] 另有 $($skips.Count) 项活跃资源将保留：" -ForegroundColor DarkCyan
+            foreach ($s in $skips) { Write-Host "  [KEEP] $s" -ForegroundColor DarkCyan }
+        }
+        return
+    }
+
+    $removed = 0
+    $failed = 0
+    $freed = [int64]0
+    foreach ($t in $targets) {
+        try {
+            switch ($t.Method) {
+                "worktree" {
+                    Invoke-QuietNative { git -C $root worktree remove --force $t.Path } | Out-Null
+                    if (Test-Path -LiteralPath $t.Path) { throw "worktree remove 未生效" }
+                }
+                "branch" {
+                    Invoke-QuietNative { git -C $root branch -d $t.Ref } | Out-Null
+                    $still = ((Invoke-QuietNative { git -C $root branch --list $t.Ref }) | Out-String).Trim()
+                    if (-not [string]::IsNullOrWhiteSpace($still)) { throw "branch -d 未生效，可能仍有未合并提交" }
+                }
+                default {
+                    Remove-Item -LiteralPath $t.Path -Recurse -Force -ErrorAction Stop
+                }
+            }
+            $removed++
+            $freed += [int64]$t.Size
+            if (-not $Quiet) {
+                if ($t.Method -eq "branch") {
+                    Write-Host ("  [DEL] {0}: {1}" -f $t.Kind, $t.Ref) -ForegroundColor DarkGray
+                } else {
+                    Write-Host ("  [DEL] {0}: {1}" -f $t.Kind, (Get-RelPath $t.Path)) -ForegroundColor DarkGray
+                }
+            }
+        } catch {
+            $failed++
+            Write-Host ("  [KEEP] {0}: {1}（{2}）" -f $t.Kind, $t.Path, $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+    Invoke-QuietNative { git -C $root worktree prune } | Out-Null
+    if ($removed -gt 0 -or -not $Quiet) {
+        Write-Host ("[GC] 已回收 {0} 项 / {1:N2} MB，失败 {2} 项。" -f $removed, ($freed / 1MB), $failed) -ForegroundColor Green
+    }
+    if (-not $Quiet -and $skips.Count -gt 0) {
+        Write-Host "[GC] 跳过 $($skips.Count) 项活跃资源：" -ForegroundColor DarkCyan
+        foreach ($s in $skips) { Write-Host "  [SKIP] $s" -ForegroundColor DarkCyan }
+    }
+}
+
+switch ($Command) {
+    "help" {
+        Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
+        Write-Host "  doctor          只读体检 9 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研/技能库/版本号）"
+        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree（含任务卡配置、依赖归档、契约冻结、调研结构四道门禁）"
+        Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md（含自动垃圾回收）"
+        Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 更新 CURRENT 版本 -> 打 tag"
+        Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支"
+        Write-Host "  tag             主会话直接提交到 main 后补写 CURRENT.md 版本号并打新版本 tag"
+        Write-Host "  gc              回收超期日志/旧备份/孤儿沙盒/已合并分支/构建缓存（默认预览，加 -Apply 才删除）`n"
+    }
+
+    "doctor" {
+        Write-Host "`n正在执行跨 Agent 工程环境体检 (doctor)...`n" -ForegroundColor Cyan
+        $failures = 0
+
+        function Report-Check {
+            param([bool]$Ok, [string]$Name, [string]$FixHint)
+            if ($Ok) {
+                Write-Host "  [PASS] $Name" -ForegroundColor Green
+            } else {
+                Write-Host "  [FAIL] $Name" -ForegroundColor Red
+                if ($FixHint) { Write-Host "         修复建议: $FixHint" -ForegroundColor Yellow }
+                $script:failures++
+            }
+        }
+
+        $hooksPath = (Invoke-QuietNative { git config --get core.hooksPath })
+        Report-Check ($LASTEXITCODE -eq 0 -and "$hooksPath".Trim() -eq ".ai/hooks") "Git core.hooksPath 指向 .ai/hooks" "git config core.hooksPath .ai/hooks"
+
+        $hookFile = Join-Path $RepoRoot ".ai\hooks\pre-commit"
+        $hookOk = $false
+        if (Test-Path $hookFile) {
+            $hb = [IO.File]::ReadAllBytes($hookFile)
+            $hookOk = -not ($hb -contains 0x0D)
+        }
+        Report-Check $hookOk "pre-commit 钩子存在且为纯 LF 换行" "确保 .gitattributes 包含 '.ai/hooks/pre-commit text eol=lf' 并转换为 LF"
+
+        $selfBytes = [IO.File]::ReadAllBytes($PSCommandPath)
+        $hasBom = ($selfBytes.Length -ge 3 -and $selfBytes[0] -eq 0xEF -and $selfBytes[1] -eq 0xBB -and $selfBytes[2] -eq 0xBF)
+        $tks = $null; $prsErr = $null
+        [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$tks, [ref]$prsErr) | Out-Null
+        Report-Check ($hasBom -and $prsErr.Count -eq 0) "orchestrate.ps1 具备 UTF-8 BOM 且语法无误" "以 UTF-8 with BOM 重新保存 .ai/scripts/orchestrate.ps1"
+
+        Invoke-QuietNative { git check-ignore -q docs/STATE.md } | Out-Null
+        $isIgnored = ($LASTEXITCODE -eq 0)
+        $trackedState = (Invoke-QuietNative { git ls-files docs/STATE.md })
+        Report-Check ($isIgnored -and [string]::IsNullOrWhiteSpace($trackedState)) "docs/STATE.md 已被 .gitignore 忽略且未受 Git 跟踪" "在 .gitignore 加入 docs/STATE.md 并执行 git rm --cached docs/STATE.md"
+
+        $curFile = Join-Path $RepoRoot "context\CURRENT.md"
+        $curOk = $false; $curCount = 0
+        if (Test-Path $curFile) {
+            $curCount = @(Get-Content $curFile -Encoding UTF8).Count
+            $curOk = ($curCount -le 100)
+        }
+        Report-Check $curOk "context/CURRENT.md 存在且未超 100 行 (当前 $curCount 行)" "精简 context/CURRENT.md 至 100 行以内"
+
+        $requiredPaths = @(
+            "AGENTS.md", "CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", "opencode.json",
+            ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md",
+            "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md",
+            "docs\03_RESEARCH.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1"
+        )
+        $missing = @($requiredPaths | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
+        Report-Check ($missing.Count -eq 0) "多端入口指针与核心上下文文档齐全" ("缺失: " + ($missing -join ", "))
+
+        # 调研冻结区：存在且至少一节课题已给出「选用」结论（AGENTS.md 红线 7 的物理支撑）
+        $researchDoc = Join-Path $RepoRoot "docs\03_RESEARCH.md"
+        $researchOk = $false
+        if (Test-Path $researchDoc) {
+            $researchBody = Get-Content $researchDoc -Raw -Encoding UTF8
+            $researchOk = ($researchBody -match '(?m)^##\s+RC-\d+') -and ($researchBody -match '\*\*选用[：:]')
+        }
+        Report-Check $researchOk "docs/03_RESEARCH.md 含 RC 课题与取舍结论" "按模板补一节 RC 课题，并写出「**选用：<方案> <版本>**」及三条理由"
+
+        # 第 8 项：技能库索引与元数据一致性（按需加载层不失效的前提）
+        $skillsDir = Join-Path $RepoRoot ".ai\skills"
+        $skillIssues = @()
+        $skillDirCount = 0
+        $indexCount = -1
+        $indexFile = Join-Path $skillsDir "INDEX.md"
+        if (Test-Path $indexFile) {
+            $indexRaw = Get-Content $indexFile -Raw -Encoding UTF8
+            $indexCount = ([regex]::Matches($indexRaw, '\]\(([a-z0-9\-]+)/SKILL\.md\)')).Count
+        } else {
+            $skillIssues += "缺少 .ai/skills/INDEX.md"
+        }
+        if (Test-Path $skillsDir) {
+            $skillDirs = @(Get-ChildItem -Path $skillsDir -Directory)
+            $skillDirCount = $skillDirs.Count
+            foreach ($d in $skillDirs) {
+                $sf = Join-Path $d.FullName "SKILL.md"
+                if (-not (Test-Path $sf)) { $skillIssues += "$($d.Name) 缺 SKILL.md"; continue }
+                $head = Get-Content $sf -Raw -Encoding UTF8
+                foreach ($key in @("name", "description", "stage", "version", "next")) {
+                    if ($head -notmatch "(?m)^$key\s*:") { $skillIssues += "$($d.Name) 缺 $key 字段" }
+                }
+            }
+            if ($indexCount -ge 0 -and $indexCount -ne $skillDirCount) {
+                $skillIssues += "索引登记 $indexCount 个，实际目录 $skillDirCount 个"
+            }
+        } else {
+            $skillIssues += "缺少 .ai/skills 目录"
+        }
+        Report-Check ($skillIssues.Count -eq 0) "技能库索引与元数据一致（$skillDirCount 个技能）" ("问题: " + ($skillIssues -join "; "))
+
+        # 第 9 项：CURRENT.md 版本号必须等于主干最高 vX.Y.Z tag（防压缩或交接后热状态过期）
+        $versionOk = $false
+        $versionName = ""
+        $versionHint = ""
+        $tagRaw = @(Invoke-QuietNative { git tag -l "v*" })
+        $verTags = @($tagRaw | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+        if ($verTags.Count -eq 0) {
+            $versionOk = $true
+            $versionName = "context/CURRENT.md 版本号与主干一致（尚无版本 tag，首次发布前跳过）"
+        } else {
+            $latestTag = ($verTags | Sort-Object { [version]$_.Substring(1) } | Select-Object -Last 1)
+            $curText = if (Test-Path $curFile) { Get-Content $curFile -Raw -Encoding UTF8 } else { "" }
+            $vm = [regex]::Match($curText, '当前版本\s*tag[^\r\n]*?(v\d+\.\d+\.\d+)')
+            if (-not $vm.Success) {
+                $versionName = "context/CURRENT.md 写明版本号且与主干 tag $latestTag 一致"
+                $versionHint = "在 context/CURRENT.md 补一行「- **当前版本 tag**：$latestTag」；或提交改动后运行 orchestrate.ps1 tag 自动补齐"
+            } elseif ($vm.Groups[1].Value -ne $latestTag) {
+                $versionName = "context/CURRENT.md 版本号($($vm.Groups[1].Value))与主干 tag($latestTag) 一致"
+                $versionHint = "提交改动后运行 orchestrate.ps1 tag 自动补写 CURRENT.md 并打新 tag；或手动改 CURRENT.md 为 $latestTag 后按规范打对应 tag"
+            } else {
+                $versionOk = $true
+                $versionName = "$($vm.Groups[1].Value) 与主干最高 tag 一致（context/CURRENT.md）"
+            }
+        }
+        Report-Check $versionOk $versionName $versionHint
+
+        $gitUser = (Invoke-QuietNative { git config --get user.name })
+        $gitMail = (Invoke-QuietNative { git config --get user.email })
+        if ([string]::IsNullOrWhiteSpace($gitUser) -or [string]::IsNullOrWhiteSpace($gitMail)) {
+            Write-Host "  [WARN] Git user.name 或 user.email 未配置，首次提交前请先配置。" -ForegroundColor Yellow
+        } else {
+            Write-Host "  [INFO] Git 提交身份: $gitUser <$gitMail>" -ForegroundColor DarkCyan
+        }
+
+        if ($failures -gt 0) {
+            Write-Host "`n[DOCTOR FAILED] 发现 $failures 项异常，请按上方提示修复。`n" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "`n[DOCTOR PASS] 全部 9 项工程健康检查通过！`n" -ForegroundColor Green
+    }
+
+    "dispatch" {
+        if (((git rev-parse --abbrev-ref HEAD).Trim()) -ne "main") {
+            Write-Host "[BLOCKED] dispatch 必须在 main 分支执行，请先 git checkout main。" -ForegroundColor Red
+            exit 1
+        }
+        # 新 Worktree 从 main 切出，未提交的 02_SPEC.md 与任务卡必须先落地
+        $dirtyDocs = (git status --porcelain -- docs/)
+        if (-not [string]::IsNullOrWhiteSpace($dirtyDocs)) {
+            Write-Host "[BLOCKED] docs/ 存在未提交改动，请先提交 02_SPEC.md 与任务卡再派发：" -ForegroundColor Red
+            Write-Host $dirtyDocs
+            exit 1
+        }
+        if (-not (Test-Path $TasksDir)) {
+            Write-Host "[ERROR] 任务目录不存在: $TasksDir" -ForegroundColor Red
+            exit 1
+        }
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+
+        # 调研门禁：非 fix/* 任务必须挂接 docs/03_RESEARCH.md 中已冻结的 RC 编号
+        # 依据 AGENTS.md 红线 7：非业务能力必须复用，调研未冻结禁止派发
+        $researchFile = Join-Path $RepoRoot "docs\03_RESEARCH.md"
+        $researchRaw = ""
+        if (Test-Path $researchFile) {
+            $researchRaw = Get-Content $researchFile -Raw -Encoding UTF8
+        }
+        $specFile = Join-Path $RepoRoot "docs\02_SPEC.md"
+        $specRaw = ""
+        if (Test-Path $specFile) {
+            $specRaw = Get-Content $specFile -Raw -Encoding UTF8
+        }
+        $archivedIds = @(Get-ArchivedTaskIds)
+        $archivedSet = New-Object 'System.Collections.Generic.HashSet[string]'
+        foreach ($aid in $archivedIds) { [void]$archivedSet.Add("$aid".ToUpper()) }
+
+        $cardGaps = @()
+        $researchGaps = @()
+        $researchWarns = @()
+        $seenIds = @{}
+
+        # 收集全部 READY 任务卡，同时校验编号、分支、白名单、验收命令与依赖归档状态
+        $readyDocs = @()
+        Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
+            $doc = Parse-TaskDoc -FilePath $_.FullName
+            $idKey = "$($doc.task_id)".Trim().ToUpper()
+            if (-not [string]::IsNullOrWhiteSpace($idKey)) {
+                if ($seenIds.ContainsKey($idKey)) {
+                    $cardGaps += "[$idKey] 任务编号重复（$($seenIds[$idKey]) 与 $($_.Name)）"
+                } else {
+                    $seenIds[$idKey] = $_.Name
+                }
+            }
+            if ($doc.status -ne "READY") { return }
+
+            if ([string]::IsNullOrWhiteSpace($idKey) -or [string]::IsNullOrWhiteSpace($doc.branch)) {
+                $cardGaps += "[$($_.Name)] READY 任务卡缺少 task_id 或 branch"
+                return
+            }
+            if ($idKey -notmatch '^T\d+$') {
+                $cardGaps += "[$idKey] task_id 格式应为 T<数字>"
+            }
+            $branch = "$($doc.branch)".Trim()
+            if ($branch -notmatch ('^(feat|fix)/' + [regex]::Escape($idKey) + '(-|$)')) {
+                $cardGaps += "[$idKey] branch '$branch' 与任务编号不匹配（应为 feat/$idKey-* 或 fix/$idKey-*）"
+            }
+            if (-not $doc.config) {
+                $cardGaps += "[$idKey] 缺少 TASK-CONFIG JSON 配置块"
+            } else {
+                $wl = @()
+                if ($doc.config.whitelist) { $wl = @($doc.config.whitelist) }
+                if ($wl.Count -eq 0) {
+                    $cardGaps += "[$idKey] whitelist 为空，至少列出本任务会改的文件"
+                }
+                foreach ($w in $wl) {
+                    $ws = "$w".Trim()
+                    if ($ws -match '\*' -or $ws.EndsWith('/') -or $ws.EndsWith('\')) {
+                        $cardGaps += "[$idKey] whitelist 禁止通配或目录: '$ws'，必须写精确文件路径"
+                    }
+                }
+                $vc = "$($doc.config.verify_cmd)".Trim()
+                if ([string]::IsNullOrWhiteSpace($vc)) {
+                    $cardGaps += "[$idKey] verify_cmd 为空，禁止派发无法自动验收的任务"
+                }
+                $deps = @()
+                if ($doc.config.depends_on) { $deps = @($doc.config.depends_on) }
+                foreach ($dep in $deps) {
+                    $dk = "$dep".Trim().ToUpper()
+                    if (-not $archivedSet.Contains($dk)) {
+                        $cardGaps += "[$idKey] 前置依赖 $dk 尚未归档（depends_on 未满足），请改为 status: WAITING 等待解锁，或先完成并归档前置任务"
+                    }
+                }
+            }
+
+            $isFixBranch = ("$($doc.branch)" -like "fix/*")
+            # 契约门禁：fix/* 快速通道豁免，其余 READY 卡要求 docs/02_SPEC.md 已冻结
+            if (-not $isFixBranch) {
+                $specCheck = Test-SpecContent -Content $specRaw
+                if (-not $specCheck.Ok) {
+                    $cardGaps += "[$idKey] 契约未冻结：$($specCheck.Reason)"
+                }
+            }
+
+            # 调研门禁校验：fix/* 快速通道与显式 N/A 豁免
+            $rid = ""
+            if ($doc.config) { $rid = "$($doc.config.research_id)".Trim() }
+            if (-not $isFixBranch -and $rid -ne "N/A") {
+                if ([string]::IsNullOrWhiteSpace($rid)) {
+                    $researchGaps += "[$idKey] $($doc.file_name) 未填写 research_id"
+                } elseif ($researchRaw -notmatch [regex]::Escape($rid)) {
+                    $researchGaps += "[$idKey] $rid 未在 docs/03_RESEARCH.md 中找到"
+                } else {
+                    $check = Test-ResearchSection -Content $researchRaw -Rid $rid
+                    if (-not $check.Ok) {
+                        $researchGaps += "[$idKey] $rid 结构不合规：$($check.Reason)"
+                    }
+                    if ($check.Ok -and -not $check.HasPlanB) {
+                        $researchWarns += "[$idKey] $rid 未写 Plan B，建议补齐（不阻断派发）"
+                    }
+                }
+            }
+
+            $readyDocs += $doc
+        }
+
+        if ($cardGaps.Count -gt 0) {
+            Write-Host "`n[BLOCKED] 任务卡配置门禁未通过，以下任务禁止派发：" -ForegroundColor Red
+            foreach ($g in $cardGaps) { Write-Host "  - $g" -ForegroundColor Red }
+            Write-Host "`n 修复方式：" -ForegroundColor Yellow
+            Write-Host "  1. 按上面的提示补全任务卡字段，前置依赖未归档的任务改为 status: WAITING；" -ForegroundColor Yellow
+            Write-Host "  2. 契约未冻结：按 .ai/skills/freezing-spec/SKILL.md 填完 docs/02_SPEC.md 三节并提交；" -ForegroundColor Yellow
+            Write-Host "  3. 只有 fix/* 小 Bug 快速通道豁免契约与调研门禁。" -ForegroundColor Yellow
+            exit 1
+        }
+
+        if ($researchGaps.Count -gt 0) {
+            Write-Host "`n[BLOCKED] 调研门禁未通过，以下任务禁止派发：" -ForegroundColor Red
+            foreach ($g in $researchGaps) { Write-Host "  - $g" -ForegroundColor Red }
+            Write-Host "`n 修复方式：" -ForegroundColor Yellow
+            Write-Host "  1. 先在 docs/03_RESEARCH.md 补一节 RC 课题，含 2 到 3 个候选的 8 维对比与「选用」结论；" -ForegroundColor Yellow
+            Write-Host "  2. 对比表必须「维度在行、候选在列」横排，候选 2 到 3 个；" -ForegroundColor Yellow
+            Write-Host "  3. 再在任务卡 TASK-CONFIG JSON 中填 ""research_id"": ""RC-xx""；" -ForegroundColor Yellow
+            Write-Host "  4. 纯业务逻辑任务填 ""N/A""，fix/* 快速通道可留空。" -ForegroundColor Yellow
+            Write-Host "  5. 采集客观证据可直接运行: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\research-probe.ps1 <owner/repo> <owner/repo>" -ForegroundColor Yellow
+            exit 1
+        }
+
+        if ($researchWarns.Count -gt 0) {
+            foreach ($w in $researchWarns) { Write-Host "[WARN] $w" -ForegroundColor Yellow }
+        }
+
+        if ($readyDocs.Count -eq 0) {
+            Write-Host "[INFO] 当前没有状态为 READY 的待派发任务。" -ForegroundColor Yellow
+            exit 0
+        }
+
+        # 自动冲突分组：按白名单重叠与 depends_on 依赖算出可并行的波次
+        $waveGroups = Get-ParallelGroups -Docs $readyDocs
+        if ($null -eq $waveGroups) {
+            Write-Host "[BLOCKED] 依赖分组失败，禁止派发。请先修正任务卡的 depends_on 依赖关系。" -ForegroundColor Red
+            exit 1
+        }
+        Write-Host "[GROUP] 自动冲突分析完成，共 $($waveGroups.Count) 个波次（同波次内无文件重叠、无依赖，可并行）`n" -ForegroundColor Magenta
+
+        $dispatched = @()
+        $waveNo = 0
+        foreach ($group in $waveGroups) {
+            $waveNo++
+            $groupItems = @($group)
+            Write-Host "---------- 第 $waveNo 波（并行 $($groupItems.Count) 个任务）----------" -ForegroundColor Magenta
+            foreach ($doc in $groupItems) {
+                $id     = $doc.task_id.ToUpper()
+                $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+                $branch = $doc.branch
+
+                if (-not (Test-Path $wtPath)) {
+                    Write-Host "[DISPATCH] 创建并发沙盒 $id -> $wtPath ($branch)" -ForegroundColor Cyan
+                    git worktree add -b $branch $wtPath main
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "[ERROR] 创建 Worktree 失败，请检查 main 分支或重名分支。" -ForegroundColor Red
+                        exit 1
+                    }
+                } else {
+                    Write-Host "[SKIP] 沙盒已存在: $wtPath" -ForegroundColor Yellow
+                }
+
+                Init-WorktreeEnv -WtPath $wtPath
+
+                $sessionName = "$id-$($doc.title)"
+                $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md、docs/tasks/$($doc.file_name) 并只读参考 context/DECISIONS.md 与 context/ENV.md（严禁修改 context/），独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块（如有坑点或跨会话交接建议请填在 context_notes）并提交到当前分支。"
+                $dispatched += [PSCustomObject]@{ Id = $id; Session = $sessionName; Wave = $waveNo; Title = $doc.title; WtPath = $wtPath; Prompt = $prompt }
+
+                if (-not [string]::IsNullOrWhiteSpace($HeadlessAgentCmd)) {
+                    $logFile = Join-Path $LogsDir "$id.log"
+                    $escapedPrompt = $prompt -replace '"', '\"'
+                    $runCmd = $HeadlessAgentCmd.Replace("{PROMPT}", $escapedPrompt)
+                    Write-Host "  [AUTO] 后台拉起无头子会话 (日志: .ai/logs/$id.log)..." -ForegroundColor Green
+                    Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$wtPath'; $runCmd 2>&1 | Tee-Object -FilePath '$logFile'"
+                }
+            }
+        }
+
+        Write-Host "`n==========================================================================" -ForegroundColor Green
+        Write-Host " 已就绪 $($dispatched.Count) 个并发 Worktree 沙盒，分 $($waveGroups.Count) 波派发" -ForegroundColor Green
+        Write-Host " 分发方式：在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行" -ForegroundColor Green
+        Write-Host "==========================================================================" -ForegroundColor Green
+        foreach ($d in $dispatched) {
+            Write-Host "`n>>> 第 $($d.Wave) 波 | 会话名: $($d.Session)" -ForegroundColor Cyan
+            Write-Host "    任务    : [$($d.Id)] $($d.Title)"
+            Write-Host "    工作目录 : $($d.WtPath)"
+            Write-Host "    一键口令 : $($d.Prompt)" -ForegroundColor Yellow
+        }
+        Write-Host "`n提示：随时运行 '$RunPrefix sync' 自动巡检进度、卡死告警，并在任务完成后自动合并。`n"
+    }
+
+    "sync" {
+        New-Item -ItemType Directory -Force -Path (Join-Path $RepoRoot "docs") | Out-Null
+        $rows = @()
+        $readyMerge = @()
+        $readyDispatch = @()
+        $alerts = @()
+
+        Write-Host "`n正在跨 Worktree 自动巡检全局进度与客观探针...`n" -ForegroundColor Cyan
+        if (Test-Path $TasksDir) {
+            Get-ChildItem -Path $TasksDir -Filter "T*.md" | Sort-Object Name | ForEach-Object {
+                $mainDoc = Parse-TaskDoc -FilePath $_.FullName
+                $id = $mainDoc.task_id.ToUpper()
+                $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+                $wtDocPath = Join-Path $wtPath "docs\tasks\$($_.Name)"
+
+                $liveDoc = if (Test-Path $wtDocPath) { Parse-TaskDoc -FilePath $wtDocPath } else { $mainDoc }
+                $status = $liveDoc.status
+                if ($liveDoc.handover -and $liveDoc.handover.status -and $liveDoc.handover.status -ne "PENDING") {
+                    $status = $liveDoc.handover.status
+                }
+
+                # 客观探针 1：分支相对 main 的提交次数（分支不存在直接记 0，避免 stderr 在 Stop 模式炸停）
+                $commits = "0"
+                if (-not [string]::IsNullOrWhiteSpace($liveDoc.branch)) {
+                    Invoke-QuietNative { git show-ref --verify --quiet "refs/heads/$($liveDoc.branch)" } | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        $count = Invoke-QuietNative { git rev-list --count "main..$($liveDoc.branch)" }
+                        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($count)) {
+                            $commits = ($count | Select-Object -First 1)
+                        }
+                    }
+                }
+
+                # 客观探针 2：日志卡死检测
+                $logFile = Join-Path $LogsDir "$id.log"
+                if ($status -eq "RUNNING" -and (Test-Path $logFile)) {
+                    $idleMins = ((Get-Date) - (Get-Item $logFile).LastWriteTime).TotalMinutes
+                    if ($idleMins -gt $StallMinutes) {
+                        $status = "STALLED"
+                        $alerts += "$id(日志已停滞 $([math]::Round($idleMins,0)) 分钟)"
+                    }
+                }
+
+                if ($status -eq "READY_FOR_MERGE") { $readyMerge += $id }
+                elseif ($status -eq "READY")       { $readyDispatch += $id }
+                elseif ($status -eq "BLOCKED")     { $alerts += "$id(已阻塞)" }
+
+                $note = "待启动"
+                if ($liveDoc.handover) {
+                    if ($liveDoc.handover.blockers) { $note = "阻塞: $($liveDoc.handover.blockers)" }
+                    elseif ($liveDoc.handover.next_action) { $note = $liveDoc.handover.next_action }
+                }
+
+                $titleCell = Format-MarkdownCell $liveDoc.title
+                $noteCell  = Format-MarkdownCell $note
+                $rows += "| ``$id`` | $titleCell | Wave $($liveDoc.wave) | **$status** | $commits | $noteCell |"
+                Write-Host ("  [{0,-15}] {1} (Commits:{2}) -> {3}" -f $status, $id, $commits, $note)
+            }
+        }
+
+        if ($rows.Count -eq 0) {
+            $rows += "| - | 当前无活跃任务（均已归档） | - | **ALL_DONE** | - | 可运行全量回归测试并生成 docs/04_REVIEW.md |"
+        }
+
+        $nextCmd = "等待活跃子会话完成实现后再次执行 sync。"
+        if ($alerts.Count -gt 0) {
+            $nextCmd = "检测到异常任务 [$($alerts -join ', ')]，请主会话读取对应任务文档与 .ai/logs/ 介入排障。"
+        } elseif ($readyMerge.Count -gt 0) {
+            $nextCmd = "执行 '$RunPrefix collect $($readyMerge[0])' 进行硬核验合并与归档。"
+        } elseif ($readyDispatch.Count -gt 0) {
+            $nextCmd = "有已解锁的待派发任务 [$($readyDispatch -join ', ')]，可执行 '$RunPrefix dispatch' 并发启动。"
+        } elseif ((Test-Path $TasksDir) -and @(Get-ChildItem -Path $TasksDir -Filter "T*.md").Count -eq 0) {
+            $nextCmd = "所有任务已清空归档！请回到主会话运行回归测试并生成 docs/04_REVIEW.md 收尾。"
+        }
+
+        $autoBlock = @"
+<!-- AUTO-BOARD-START -->
+- **最后自动巡检时间**: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+- **主控下一步指令**: **$nextCmd**
+
+| Task ID | 任务名称 | 波次 | 实时状态 | 分支提交数 | 交接指令 / 阻塞详情 |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+$($rows -join "`n")
+<!-- AUTO-BOARD-END -->
+"@
+
+        # 局部锚点刷新，绝对保留用户在 STATE.md 顶部或底部写的备忘内容
+        if (Test-Path $StateFile) {
+            $existing = Get-Content $StateFile -Raw -Encoding UTF8
+            if ($existing -match '(?s)<!-- AUTO-BOARD-START -->.*?<!-- AUTO-BOARD-END -->') {
+                $updated = [regex]::Replace($existing, '(?s)<!-- AUTO-BOARD-START -->.*?<!-- AUTO-BOARD-END -->', { param($m) $autoBlock })
+                Set-Content -Path $StateFile -Value $updated -Encoding UTF8
+            } else {
+                Add-Content -Path $StateFile -Value "`n$autoBlock" -Encoding UTF8
+            }
+        } else {
+            $initState = "# 项目全局状态总控台 (STATE)`n> 此区域外可自由记录你的全局备忘，sync 脚本仅局部更新下方自动看板。`n`n$autoBlock`n"
+            Set-Content -Path $StateFile -Value $initState -Encoding UTF8
+        }
+
+        Write-Host "`n[SYNC DONE] 已局部刷新 docs/STATE.md" -ForegroundColor Green
+
+        # 自动合并：非递归调用时，对已 READY_FOR_MERGE 的任务自动跑门禁并合回 main
+        if (-not $NoAutoMerge -and $readyMerge.Count -gt 0) {
+            $onMain = ((Invoke-QuietNative { git rev-parse --abbrev-ref HEAD }).Trim()) -eq "main"
+            $isClean = [string]::IsNullOrWhiteSpace((git status --porcelain))
+            if ($onMain -and $isClean) {
+                Write-Host "[AUTO] sync 巡检发现 $($readyMerge.Count) 个待合并任务，开始自动合并..." -ForegroundColor Magenta
+                Invoke-AutoMergeReady -ReadyIds $readyMerge
+            } else {
+                Write-Host "[AUTO-SKIP] 主仓库不在 main 或存在未提交改动，跳过自动合并。请先处理干净后再运行 sync。" -ForegroundColor Yellow
+            }
+        }
+
+        # 自动垃圾回收：仅在 main 与主仓库执行，保留期内的资源一律不动；-NoGC 可关闭
+        if (-not $NoGC) {
+            Invoke-GarbageCollection -Apply -Quiet
+        }
+
+        Write-Host "[NEXT] $nextCmd`n" -ForegroundColor Yellow
+    }
+
+    "gc" {
+        Invoke-GarbageCollection -Apply:$Apply
+    }
+
+    "collect" {
+        if ([string]::IsNullOrWhiteSpace($TargetTaskId)) {
+            Write-Host "[ERROR] 请指定任务编号，例如: collect T01" -ForegroundColor Red
+            exit 1
+        }
+        $id = $TargetTaskId.ToUpper()
+
+        # 门禁 0：主仓库状态核验
+        if (((git rev-parse --abbrev-ref HEAD).Trim()) -ne "main") {
+            Write-Host "[BLOCKED] 主仓库不在 main 分支，请先 git checkout main。" -ForegroundColor Red
+            exit 1
+        }
+        if (-not [string]::IsNullOrWhiteSpace((git status --porcelain))) {
+            Write-Host "[BLOCKED] 主仓库 main 分支存在未提交改动，请先处理干净。" -ForegroundColor Red
+            exit 1
+        }
+
+        # 精确匹配 T01-*.md 或 T01.md，防止 T1 误匹配 T10
+        $mainTaskFile = Get-ChildItem -Path $TasksDir -Filter "T*.md" |
+            Where-Object { $_.BaseName -match ("^" + [regex]::Escape($id) + "(-|$)") } |
+            Select-Object -First 1
+        if (-not $mainTaskFile) {
+            Write-Host "[ERROR] 在 docs/tasks/ 中未找到任务 $id。" -ForegroundColor Red
+            exit 1
+        }
+
+        $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+        $wtTaskFile = Join-Path $wtPath "docs\tasks\$($mainTaskFile.Name)"
+        if (-not (Test-Path $wtPath)) {
+            Write-Host "[ERROR] 未找到沙盒目录: $wtPath" -ForegroundColor Red
+            exit 1
+        }
+
+        # 门禁 1：检查沙盒是否有漏提交的文件
+        $wtDirty = git -C $wtPath status --porcelain
+        if (-not [string]::IsNullOrWhiteSpace($wtDirty)) {
+            Write-Host "[BLOCKED] 沙盒 '$wtPath' 有未提交改动，拒绝合并以防丢代码：" -ForegroundColor Red
+            Write-Host $wtDirty
+            exit 1
+        }
+
+        # 信任边界：branch、whitelist、verify_cmd、title 一律以 main 上冻结的任务卡为准。
+        # 沙盒任务卡由子会话持有写权限，只允许提供 handover 交接回执，防止配置被篡改绕过门禁。
+        $mainTaskRaw = Get-Content $mainTaskFile.FullName -Raw -Encoding UTF8
+        $wtTaskRaw   = Get-Content $wtTaskFile -Raw -Encoding UTF8
+        $wtHandoverSection = $null
+        if ($wtTaskRaw -match '(?s)(<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->)') {
+            $wtHandoverSection = $Matches[1]
+        }
+        $mainDoc = Parse-TaskDoc -FilePath $mainTaskFile.FullName
+        $wtDoc   = Parse-TaskDoc -FilePath $wtTaskFile
+        $doc = $mainDoc
+        $doc.handover = $wtDoc.handover
+        $branch = $doc.branch
+
+        # 门禁 2：核验 JSON 交接回执完整性
+        if (-not $doc.handover -or $doc.handover.status -ne "READY_FOR_MERGE" -or $doc.handover.mve_passed -ne $true) {
+            Write-Host "[BLOCKED] 任务 $id 的 HANDOVER JSON 缺失，或 status 不为 READY_FOR_MERGE，或 mve_passed 不为 true，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+        if ([string]::IsNullOrWhiteSpace($branch)) {
+            Write-Host "[BLOCKED] 任务 $id 的 branch 字段为空，无法核验改动范围，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+
+        # 门禁 3：物理文件白名单硬核查（防越界重构）
+        Write-Host "[1/6] 正在执行文件白名单物理核查..." -ForegroundColor Cyan
+        $wtBranch = ((git -C $wtPath rev-parse --abbrev-ref HEAD).Trim())
+        if ($wtBranch -ne $branch) {
+            Write-Host "[BLOCKED] 沙盒当前分支为 '$wtBranch'，与任务卡声明的 '$branch' 不一致，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+        $allowed = New-Object System.Collections.Generic.HashSet[string]
+        [void]$allowed.Add(("docs/tasks/$($mainTaskFile.Name)").ToLower())
+        if ($doc.config -and $doc.config.whitelist) {
+            foreach ($w in $doc.config.whitelist) {
+                $norm = ($w.ToString() -replace '\\', '/') -replace '^\./', ''
+                $norm = $norm.ToLower()
+                [void]$allowed.Add($norm)
+            }
+        }
+        $diffOut = @(git -c core.quotepath=false diff --name-only --no-renames "main...$branch")
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[BLOCKED] 核验分支差异失败（git diff 退出码 $LASTEXITCODE），拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+        $changedFiles = $diffOut | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        $violations = @()
+        foreach ($cf in $changedFiles) {
+            $normCf = ($cf.Trim() -replace '\\', '/').ToLower()
+            if (-not $allowed.Contains($normCf)) { $violations += $cf }
+        }
+        if ($violations.Count -gt 0) {
+            Write-Host "[BLOCKED] 检测到越界修改白名单之外的文件，已物理拦截合并！" -ForegroundColor Red
+            $violations | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+            exit 1
+        }
+        Write-Host "  [PASS] 全部 $($changedFiles.Count) 个改动文件均在白名单内。" -ForegroundColor Green
+
+        # 门禁 4：反幻觉实测，脚本亲自在沙盒重跑 verify_cmd
+        if ($doc.config -and (-not [string]::IsNullOrWhiteSpace($doc.config.verify_cmd))) {
+            Write-Host "[2/6] 正在沙盒内重跑验收命令以防 AI 幻觉: $($doc.config.verify_cmd)" -ForegroundColor Cyan
+            Push-Location $wtPath
+            try {
+                cmd /c $doc.config.verify_cmd
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "[BLOCKED] 验收命令实测失败（退出码 $LASTEXITCODE），已拦截合并！请退回子会话修复。" -ForegroundColor Red
+                    exit 1
+                }
+            } finally {
+                Pop-Location
+            }
+            Write-Host "  [PASS] 验收命令实测 100% 通过！" -ForegroundColor Green
+        }
+
+        # 版本闭环预检：先算出下一个 tag 并确认 CURRENT.md 具备可更新的版本行，避免合并后再失败
+        $nextTag = Get-NextVersionTag
+        $curVersionFile = Join-Path $RepoRoot "context\CURRENT.md"
+        if (-not (Test-Path $curVersionFile)) {
+            Write-Host "[BLOCKED] 缺少 context/CURRENT.md，无法写入新版本号，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+        $curVersionRaw = Get-Content $curVersionFile -Raw -Encoding UTF8
+        if ($curVersionRaw -notmatch '(\*\*当前版本\s*tag\*\*[：:]\s*)`v\d+\.\d+\.\d+`') {
+            Write-Host "[BLOCKED] context/CURRENT.md 缺少「- **当前版本 tag**：``vX.Y.Z``」行，无法自动更新版本号，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+
+        # 步骤 5：Squash Merge 回 main + 二次集成冒烟预检
+        Write-Host "[3/6] 正在将 '$branch' Squash Merge 回 main..." -ForegroundColor Cyan
+        git merge --squash $branch
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[CONFLICT] 自动合并发生冲突！请手动解决冲突，或执行 git reset --hard HEAD 回退。" -ForegroundColor Red
+            exit 1
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($SmokeTestCmd)) {
+            Write-Host "[4/6] 正在 main 上执行集成冒烟防漂移检测: $SmokeTestCmd" -ForegroundColor Cyan
+            cmd /c $SmokeTestCmd
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "[SMOKE FAILED] 合并后主干冒烟失败！已中止提交，保留冲突现场供排查（若需撤回请运行 git reset --hard HEAD）。" -ForegroundColor Red
+                exit 1
+            }
+            Write-Host "  [PASS] 主干集成冒烟通过！" -ForegroundColor Green
+        }
+
+        # 步骤 6：移动式归档（仅保留 main 冻结正文 + 沙盒 HANDOVER 回执，防止归档文档被篡改） + 自动更新 PROJECT_MAP + 解锁下一波次
+        Write-Host "[5/6] 正在移动归档任务文档、更新 PROJECT_MAP 并解锁后续波次..." -ForegroundColor Cyan
+        $mergedTaskFile = Join-Path $TasksDir $mainTaskFile.Name
+        if (Test-Path $mergedTaskFile) {
+            $archivedRaw = $mainTaskRaw -replace '(?m)^status:\s*[A-Z_]+', 'status: ARCHIVED'
+            if ($wtHandoverSection -and ($archivedRaw -match '(?s)<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->')) {
+                $archivedRaw = [regex]::Replace($archivedRaw, '(?s)<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->', { param($m) $wtHandoverSection })
+            }
+            $monthDir = Join-Path $ArchiveDir (Get-Date -Format "yyyy-MM")
+            New-Item -ItemType Directory -Force -Path $monthDir | Out-Null
+            [IO.File]::WriteAllText((Join-Path $monthDir $mainTaskFile.Name), $archivedRaw, (New-Object Text.UTF8Encoding($false)))
+            Remove-Item -Path $mergedTaskFile -Force
+        }
+
+        Update-ProjectMap -Doc $doc
+        Update-SessionLog -Doc $doc
+        $unlocked = Unlock-DependentTasks
+
+        # 与合并同提交写入新版本号：tag 与 CURRENT.md 必须一步到位，避免 doctor 第 9 项互锁
+        [void](Update-CurrentVersionFile -Tag $nextTag)
+
+        # 授权来源必须是门禁 3 已核验的 Git 实际路径，与 pre-commit 的严格大小写匹配保持同一套标准
+        # 绝不填写任务卡 whitelist 的原始写法，避免门禁 3 忽略大小写放行、钩子严格匹配拦截的半归档现场
+        New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
+        $allowlistFile = Join-Path $LogsDir ".squash_allowlist"
+        $allowLines = @($changedFiles | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        # 强制纯 LF：WriteAllLines 在 Windows 下写 CRLF，会让 Git Bash 的 grep -Fxq 整行匹配失败
+        $allowText = ($allowLines -join "`n") + "`n"
+        [IO.File]::WriteAllText($allowlistFile, $allowText, (New-Object Text.UTF8Encoding($false)))
+
+        git add docs/
+        if (Test-Path $SessionLogFile) { git add context/SESSION_LOG.md }
+        git add context/CURRENT.md
+        $env:AI_SQUASH_MERGE = "1"
+        try {
+            git commit -m "feat($id): $($doc.title) [门禁通过并已归档]"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "[ERROR] 提交被 pre-commit 拦截，请检查输出。" -ForegroundColor Red
+                exit 1
+            }
+        } finally {
+            Remove-Item Env:\AI_SQUASH_MERGE -ErrorAction SilentlyContinue
+            Remove-Item $allowlistFile -ErrorAction SilentlyContinue
+        }
+
+        # 提交成功后自动打版本 tag；失败必须阻断收尾，禁止继续打印 DONE
+        $tagOk = New-VersionTag -Tag $nextTag -TaskId $id
+        if (-not $tagOk) { exit 1 }
+
+        Write-Host "[6/6] 正在安全卸载依赖联接并清理沙盒与临时分支..." -ForegroundColor Cyan
+        Remove-WorktreeSafely -WtPath $wtPath
+        git branch -D $branch
+
+        & $PSCommandPath sync -NoAutoMerge
+        Write-Host "[DONE] 任务 $id 全流程闭环交付完成！" -ForegroundColor Green
+        if ($unlocked.Count -gt 0) {
+            Write-Host "[AUTO-UNLOCK] 已自动解锁下一波次任务: $($unlocked -join ', ')，可直接运行 dispatch 继续！`n" -ForegroundColor Yellow
+        }
+    }
+
+    "tag" {
+        $tagBranch = ((Invoke-QuietNative { git rev-parse --abbrev-ref HEAD }) | Out-String).Trim()
+        if ($tagBranch -ne "main") {
+            Write-Host "[BLOCKED] tag 必须在 main 分支执行，请先 git checkout main。" -ForegroundColor Red
+            exit 1
+        }
+        if (-not [string]::IsNullOrWhiteSpace((git status --porcelain))) {
+            Write-Host "[BLOCKED] 主仓库存在未提交改动，请先提交后再运行 tag。" -ForegroundColor Red
+            exit 1
+        }
+        $headTags = @(Invoke-QuietNative { git tag --points-at HEAD } | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+        if ($headTags.Count -gt 0) {
+            Write-Host "[SKIP] 当前提交已带版本 tag: $($headTags -join ', ')" -ForegroundColor Yellow
+            exit 0
+        }
+        $nextTag = Get-NextVersionTag
+        $curFile = Join-Path $RepoRoot "context\CURRENT.md"
+        if (-not (Test-Path $curFile)) {
+            Write-Host "[ERROR] 缺少 context/CURRENT.md，无法同步版本号。" -ForegroundColor Red
+            exit 1
+        }
+        $curText = Get-Content $curFile -Raw -Encoding UTF8
+        $vm = [regex]::Match($curText, '当前版本\s*tag\*\*[：:]\s*`(v\d+\.\d+\.\d+)`')
+        if (-not $vm.Success) {
+            Write-Host "[BLOCKED] context/CURRENT.md 缺少「- **当前版本 tag**：``vX.Y.Z``」行，请先补上该行或重跑 collect。" -ForegroundColor Red
+            exit 1
+        }
+        if ($vm.Groups[1].Value -ne $nextTag) {
+            [void](Update-CurrentVersionFile -Tag $nextTag)
+            git add context/CURRENT.md
+            git commit -m "chore(release): 当前版本号更新至 $nextTag"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "[ERROR] 提交 CURRENT.md 版本号失败，请检查 pre-commit 输出。" -ForegroundColor Red
+                exit 1
+            }
+            Write-Host "  [COMMIT] 已提交版本号更新: context/CURRENT.md -> $nextTag" -ForegroundColor DarkCyan
+        }
+        $tagOk = New-VersionTag -Tag $nextTag -TaskId "主会话直接提交"
+        if (-not $tagOk) { exit 1 }
+        Write-Host "[DONE] 已为当前主干提交打版本 tag $nextTag，可重跑 doctor 复核。" -ForegroundColor Green
+    }
+
+    "drop" {
+        if ([string]::IsNullOrWhiteSpace($TargetTaskId)) {
+            Write-Host "[ERROR] 请指定任务编号，例如: drop T01" -ForegroundColor Red
+            exit 1
+        }
+        $id = $TargetTaskId.ToUpper()
+        $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
+        $confirm = Read-Host "确认彻底销毁任务 $id 的 Worktree 沙盒与临时分支？未合并改动将丢失 (y/N)"
+        if ($confirm -ne "y" -and $confirm -ne "Y") { exit 0 }
+
+        Remove-WorktreeSafely -WtPath $wtPath
+        $branches = @(git branch --list "feat/$id" "feat/$id-*") | ForEach-Object { $_.Trim().TrimStart('*').Trim() } | Where-Object { $_ -ne "" }
+        foreach ($b in $branches) { git branch -D $b }
+        Write-Host "[DONE] 任务 $id 沙盒与分支已安全清理。`n" -ForegroundColor Green
+        & $PSCommandPath sync -NoAutoMerge
+    }
+}

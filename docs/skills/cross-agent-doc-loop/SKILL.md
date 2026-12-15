@@ -1,0 +1,101 @@
+---
+name: cross-agent-doc-loop
+description: >-
+  Initialize and run a cross-agent software engineering workflow: Docs-BlackBoard (docs/),
+  versioned context (context/), a stage-relayed skill library (.ai/skills/: grillme,
+  research-open-source, freezing-spec, writing-task-cards, verification-before-done, diagnosing-flow),
+  a research freeze zone (docs/03_RESEARCH.md) for third-party selection, multi-agent entry
+  pointers, Git Worktree isolation with six collect gates (orchestrate.ps1 + pre-commit),
+  8-item doctor checks, and a mandatory 5-section plain-language report. Use when initializing
+  a new or existing project with this architecture, resuming work in a repo with AGENTS.md and
+  context/CURRENT.md, or orchestrating GrillMe, research, spec freeze, dispatch, sync, collect
+  and doctor across AI agents.
+---
+
+# Cross-Agent Doc Loop (V3 + `context/` 跨端闭环 + 流程技能库)
+
+让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
+
+**当前版本：v1.2.1**（对应项目基线 v1.0.11）。变更记录见文末。
+
+## 何时使用本 Skill
+
+1. **初始化新项目或增量改造现有项目**：用户要求“用这套架构/约束初始化项目”、“加上 `context/` 跨 Agent 记忆”或“搭建工作流骨架”。
+2. **接手已有该体系的项目**：仓库根目录存在 `AGENTS.md` 与 `context/CURRENT.md`。
+
+## 快速初始化新项目 / 改造现有项目
+
+运行打包在 [init-project.ps1](./scripts/init-project.ps1) 的初始化脚本，将 [templates/](./templates) 部署到目标目录（老项目的 `.gitignore` 与 `.gitattributes` 会自动增量补齐必需条目；`-Force` 覆盖 `context/` 或 `docs/` 前会自动备份至 `.ai/logs/`）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agents\skills\cross-agent-doc-loop\scripts\init-project.ps1" -TargetDir "<目标项目绝对路径>"
+```
+
+脚本会自动完成：
+1. 若目标目录尚未初始化 Git，则执行 `git init -b main` 并配置 `core.hooksPath .ai/hooks`。
+2. 部署或增量融合 `AGENTS.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`context/`、`docs/`（含 `WORKFLOW_REF.md` 与 `03_RESEARCH.md`）、`.ai/`（引擎 + 钩子 + 技能库 + 调研采集器）、`.gitignore` 与 `.gitattributes`。
+3. 保证 `.ai/scripts/*.ps1` 为 **UTF-8 with BOM**，`.ai/hooks/pre-commit` 为 **纯 LF**，并校验技能库 6 个技能与索引齐全。
+4. 自动填入目标项目路径与当天日期到 `context/` 与 `docs/03_RESEARCH.md`，并运行 `doctor` 体检与 `sync` 看板刷新。
+
+## 用户大白话指令 → AI 自动对应动作（小白速查）
+
+| 用户常说的口语 | AI 应自动执行的动作 |
+| :--- | :--- |
+| “用这套架构初始化当前/某个项目” | 运行 `init-project.ps1 -TargetDir <路径>` 并协助首次提交 |
+| “看看现在做到哪了 / 我刚换了个 AI 工具” | 运行 `orchestrate.ps1 sync`，先读 `context/CURRENT.md` 再读 `STATE.md`，按 5 段式汇报 |
+| “检查一下配置/钩子/技能库有没有问题” | 运行 `orchestrate.ps1 doctor` 输出 9 项体检结果 |
+| “我要做一个新功能……” | 先读 `.ai/skills/grillme/SKILL.md`，拷问后写 `docs/01_INTENT.md` |
+| “这块要接第三方库 / 有没有成熟方案” | 先读 `.ai/skills/research-open-source/SKILL.md`，用 `research-probe.ps1` 采证据，结论落 `docs/03_RESEARCH.md` 的 `RC-xx` |
+| “开始派发开发 / 拆任务” | 按 `freezing-spec` 冻结 `docs/02_SPEC.md` → 按 `writing-task-cards` 拆 `docs/tasks/Txx-*.md`（带 `research_id`）→ 提交 `main` → 运行 `dispatch` |
+| “把 T01 合并进来 / 验收” | 运行 `orchestrate.ps1 collect T01`，通过后自动更新 `CURRENT.md` 版本并打 tag，再刷新 `context/CURRENT.md` 其余热状态 |
+| “我刚直接提交了文档/规范到 main” | 运行 `orchestrate.ps1 tag` 自动补写 `CURRENT.md` 版本号并打新 tag，禁止漏 tag 宣布完成 |
+| “T01 写崩了，重来” | 运行 `orchestrate.ps1 drop T01` 清理沙盒与分支后重新 `dispatch` |
+| “磁盘/临时文件占太多了 / 清一下垃圾” | 运行 `orchestrate.ps1 gc` 先看清单，确认后 `gc -Apply`；`sync` 每次已自动回收 7 天前的日志、孤儿沙盒与构建缓存 |
+| “报错了 / 卡住了 / 门禁不让过” | 先读 `.ai/skills/diagnosing-flow/SKILL.md` 的拦截对照表，定位根因再动手 |
+
+## 日常开发运行规程（详见 [protocol-details.md](./references/protocol-details.md)）
+
+1. **开工第一步（主会话 / 任何 Agent）**：先跑 `orchestrate.ps1 sync`，优先读 [CURRENT.md](context/CURRENT.md)，再结合 `docs/STATE.md` 与 `docs/PROJECT_MAP.md`；涉及规则、脚本或环境时加读 `context/DECISIONS.md` 与 `context/ENV.md`。
+2. **需求到交付闭环（五步串行，前一步未冻结禁止进入下一步）**：
+   `GrillMe (01_INTENT.md)` → `开源调研与取舍 (03_RESEARCH.md 的 RC-xx)` → `契约冻结 (02_SPEC.md，freezing-spec)` → `拆卡与 dispatch` → `子会话在 feat/Txx-* 或 fix/Txx-* 隔离开发并填 HANDOVER (含 context_notes，严禁直接改 context/)` → `collect <Txx> 硬门禁合并归档 + 自动写入 CURRENT 版本并打 tag` → `主会话刷新 context/CURRENT.md 与 SESSION_LOG.md`。
+3. **2 文件以内小 Bug**：可跳过 `01_INTENT` / `03_RESEARCH` / `02_SPEC`，直接建极简 `Txx` 任务卡（`branch: fix/Txx-slug`，`research_id` 留空自动豁免）走 `dispatch` → `collect`，禁止绕过门禁。
+4. **非业务能力一律先调研**：工具类、协议、算法、集成、解析、调度、日志、鉴权等，换一家公司不需要重写的能力，禁止手搓。未落 `RC-xx` 结论前 `dispatch` 会物理拦截。
+5. **本地垃圾自动回收**：`sync` 每次巡检结束自动清理超过 7 天的日志与备份、孤儿与废弃沙盒、已合并且已归档的分支、被忽略的构建缓存；活跃任务沙盒与未合并分支永不回收。手动预览 `gc`，执行 `gc -Apply`，关闭当次自动回收用 `sync -NoGC`。
+
+## 流程技能库（`.ai/skills/`，按需加载）
+
+主宪法 `AGENTS.md` 只保留红线与协议骨架，执行细节拆到技能库，靠 YAML `description` 触发条件命中，用到哪个读哪个。
+
+| 阶段 | 技能 | 进入条件 | 出口判据 |
+| :---: | :--- | :--- | :--- |
+| S1 | `grillme` | 用户提出 M / L 级需求 | `01_INTENT.md` 四要素有明确答案且用户确认 |
+| S2 | `research-open-source` | S1 出口达成 | `03_RESEARCH.md` 每课题含 2 到 3 个候选对比、取舍结论与 Plan B |
+| S3 | `freezing-spec` | S2 出口达成 | `02_SPEC.md` 无「待填写」且数据模型、接口签名、错误码三节有可执行内容 |
+| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡白名单零重叠、`research_id` 可命中、依赖已归档、`verify_cmd` 可独立跑通 |
+| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 有证据、`git status` 无副产物 |
+| S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位根因并给出可执行修复命令 |
+
+规则：触发条件命中必须完整读该技能全文；按 `stage` 顺序接力，产物写进文档才进下一步；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口，主会话每次收尾读取并转入 `INDEX.md` 缺口表后清空；新增技能必须写 `name`、`description`（触发条件）、`stage`、`version`、`next` 并登记 [INDEX.md](.ai/skills/INDEX.md)。
+
+## 强制输出规范：面向用户的 5 段式大白话汇报
+
+主会话每次向用户交付结果、汇报进展或请求拍板时，**必须**按以下 5 段固定结构输出（少堆砌行话，直接服务决策）：
+
+1. **先写结论**：用大白话简要概述本次实现了什么、采用什么方式。
+2. **当前是否存在什么问题，待做什么**：如实列清遗留卡点、未验证项或后续待办（没有写“暂无”）。
+3. **需要我提供什么**：明确指出需用户提供的信息或 `[A 推荐 / B 备选]` 选择题（没有写“暂无”）。
+4. **下一步要做什么**：给出当前立即可推进的动作或决策建议。
+5. **当前距离完整实现的进度**：用百分比或阶段进展直观说明当前进度与剩余里程碑。
+
+## 版本与变更记录
+
+| 版本 | 日期 | 变更 |
+| :--- | :--- | :--- |
+| 1.2.1 | 2026-12-15 | `README.md` 纳入 `main` 可直接提交的文档放行名单（`.ai/hooks/pre-commit` 的 `is_doc` 与 `AGENTS.md` 红线 1 同步补入） |
+| 1.2.0 | 2026-12-15 | 新增 S3 技能 `freezing-spec`，技能链顺延为 S1 到 S5（`writing-task-cards` 改 S4、`verification-before-done` 改 S5）；`orchestrate.ps1`：`collect` 同提交写入 `CURRENT.md` 版本并打 tag、tag 失败阻断收尾，新增 `tag` 命令，`dispatch` 新增任务卡配置/契约/依赖归档门禁，成环直接 `BLOCKED`；`02_SPEC.md` 模板精简为依赖与许可清单；`AGENTS.md` 增加收尾读取并清空 `skill-gap.log`；模板决策追加 D-16 |
+| 1.1.4 | 2026-12-15 | `doctor` 扩为 9 项：新增 `context/CURRENT.md` 版本号必须等于主干最高 `vX.Y.Z` tag（无 tag 跳过）；`AGENTS.md` 增加上下文压缩或重启后的恢复规程（重读 `CURRENT` / `SESSION_LOG` / 任务卡 `HANDOVER` / 命中的 `SKILL.md`，禁止仅凭摘要动手）；`diagnosing-flow` 升 1.1 并补两条 doctor 第 9 项对照；模板决策追加 D-15 |
+| 1.1.3 | 2026-12-15 | 版本号规则覆盖全部 `main` 提交：`AGENTS.md` 第四节第 3 条与角色 A 收尾第 4 步明确主会话直接提交的规范、文档、配置、脚本改动也必须在提交后打新 tag；`WORKFLOW_REF.md` 同步；模板决策追加 D-14 |
+| 1.1.2 | 2026-12-15 | `AGENTS.md` 第 4 节第 6 条升级为硬规则：`README.md` 与 `docs/小白操作手册.md` 在改动用户可见能力的同一任务内同步编写，当前无业务功能时允许暂不存在；`verification-before-done` 新增第 2.5 步配套文档核对；模板决策账本追加 D-13 |
+| 1.1.1 | 2026-12-14 | 新增垃圾回收子系统：`orchestrate.ps1 gc`（默认预览，`-Apply` 执行）与 `sync` 自动回收；回收超期日志/备份、孤儿与废弃沙盒、已合并且已归档分支、被忽略的构建缓存；活跃任务与未合并分支永久保留；`AGENTS.md` 增加「本地垃圾回收」规程，`WORKFLOW_REF` 增加回收规则表与 3 个可调配置 |
+| 1.1.0 | 2026-12-12 | 模板回灌调研阶段（`03_RESEARCH.md` + `research-probe.ps1`）与流程技能库（5 技能 + INDEX）；`orchestrate.ps1` 升级为自动分波、自动合并、自动版本 tag、8 项 doctor、调研结构门禁；`AGENTS.md` 增加红线 7、编码行为底线与并行开发规范 |
+| 1.0.0 | 2026-11-27 | 首个稳定版：`context/` 跨端闭环、六道 collect 门禁、多端入口指针、5 段式汇报 |

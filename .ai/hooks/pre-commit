@@ -36,7 +36,7 @@ fi
 # 文档与上下文类文件基础放行
 is_doc() {
   case "$1" in
-    docs/*|context/*|.ai/*|AGENTS.md|CLAUDE.md|GEMINI.md|WORKBUDDY.md|CODEBUDDY.md|QWEN.md|opencode.json|.cursor/rules/*|.trae/rules/*|.lingma/rules/*|.comate/rules/*|.dsh/rules/*|.gitignore|.gitattributes) return 0 ;;
+    docs/*|context/*|.ai/*|AGENTS.md|README.md|CLAUDE.md|GEMINI.md|WORKBUDDY.md|CODEBUDDY.md|QWEN.md|opencode.json|.cursor/rules/*|.trae/rules/*|.lingma/rules/*|.comate/rules/*|.dsh/rules/*|.gitignore|.gitattributes) return 0 ;;
     *) return 1 ;;
   esac
 }

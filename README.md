@@ -1,0 +1,76 @@
+# cross-agent-doc-loop
+
+面向多 AI 编程助手的跨 Agent 文档总线与并行研发框架。核心思路：把项目状态、架构决策、任务契约和阶段技能全部落到受 Git 管理的磁盘文档，任何 Agent 接手时先读磁盘事实，不依赖聊天记录或某个工具的私有记忆。
+
+本仓库同时包含两部分：
+
+- 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
+- 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
+
+当前版本：`v1.0.11`（项目骨架），技能包版本：`v1.2.1`。
+
+## 已具备的能力
+
+| 能力 | 入口 | 说明 |
+| :--- | :--- | :--- |
+| 项目宪法与多端入口 | `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`.cursor/rules/` 等 | 同一套规则可被不同 AI 编码工具读取 |
+| 跨 Agent 热状态 | `context/CURRENT.md`、`context/DECISIONS.md`、`context/SESSION_LOG.md`、`context/ENV.md` | 上下文压缩或换会话后按固定顺序恢复事实 |
+| 流程技能接力 | `.ai/skills/INDEX.md` 与 6 个 `SKILL.md` | S1 需求拷问 → S2 开源调研 → S3 契约冻结 → S4 拆任务卡 → S5 完成前核验，S0 为故障诊断 |
+| 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 七个命令 |
+| 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
+| 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
+| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文、入口、调研区、技能库与版本号一致性 |
+| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 36 个文件骨架 |
+
+## 3 步快速上手
+
+在 Windows 的 PowerShell 窗口执行（需已安装 Git 与 PowerShell 5.1 及以上版本）。
+
+**第 1 步：克隆仓库并进入项目目录**
+
+```powershell
+git clone https://github.com/JiaYuan-Wu/cross-agent-doc-loop.git
+cd cross-agent-doc-loop
+```
+
+**第 2 步：运行 9 项体检并生成本地看板**
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync
+```
+
+`doctor` 9 项全部 `[PASS]` 即环境完好；`sync` 会生成本地看板 `docs/STATE.md`，该文件已被 `.gitignore` 忽略，不会提交。
+
+**第 3 步：用内置技能包给另一个项目部署同一套骨架**
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agent-doc-loop\scripts\init-project.ps1 -TargetDir "D:\my-project"
+```
+
+把 `D:\my-project` 换成你的项目绝对路径。目录不存在会自动创建；目标已有 Git 仓库时增量补齐；覆盖 `context/` 或 `docs/` 前自动备份到 `.ai/logs/`。
+
+## 仓库结构
+
+| 路径 | 作用 |
+| :--- | :--- |
+| `AGENTS.md` 与多端入口指针 | 项目宪法与各 AI 工具的统一入口 |
+| `context/` | 热状态、决策账本、会话流水账与环境速查 |
+| `docs/` | 需求、契约、调研冻结区、任务卡、归档与参考手册 |
+| `docs/skills/cross-agent-doc-loop/` | 技能包原件：`SKILL.md`、`references/`、`scripts/`、`templates/` |
+| `.ai/scripts/` | 调度引擎与调研采集脚本 |
+| `.ai/skills/` | 6 个流程技能与索引，按 S1 到 S5 接力 |
+| `.ai/hooks/` | `pre-commit` 门禁钩子 |
+
+## 开始一个需求时怎么走
+
+1. 先读 [`AGENTS.md`](AGENTS.md) 与 [`context/CURRENT.md`](context/CURRENT.md)。
+2. 新需求按 `.ai/skills/INDEX.md` 的顺序执行 S1 到 S5，命中阶段先读对应 `SKILL.md` 全文。
+3. 日常操作、命令复制与报错处理见 [`docs/小白操作手册.md`](docs/小白操作手册.md)；规则细节见 [`docs/WORKFLOW_REF.md`](docs/WORKFLOW_REF.md)。
+
+## 已知限制
+
+- 仅在 Windows PowerShell 5.1 与 Git for Windows 上实测，Linux 与 macOS 未验证。
+- 当前业务功能为 0：仓库定位是研发流程框架与模板，`docs/01_INTENT.md` 与 `docs/02_SPEC.md` 为待填骨架，等待第一个真实需求。
+- 流程规则的执行依赖 Agent 遵守 `AGENTS.md` 与技能说明；脚本门禁覆盖文件白名单、验收命令、依赖关系、调研结构与版本一致性等可机械校验的部分。
+- 仓库未附加开源许可证文件，默认保留所有权利；如需再分发或商用，请先联系仓库作者。

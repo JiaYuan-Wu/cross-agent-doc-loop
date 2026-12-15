@@ -3,7 +3,7 @@
 > 供所有 Agent 直接复用，禁止猜路径或重复试探环境。
 
 ## 1. 基本环境信息
-- **仓库根目录**：`F:\codex-workspace\project-demo`
+- **仓库根目录**：`<本仓库根目录>`（克隆到任意目录后，以下命令均在仓库根目录执行）
 - **默认主分支**：`main`（`core.hooksPath = .ai/hooks`）
 - **PowerShell 约束**：本机策略禁止直接运行 `.ps1`，统一使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...`
 

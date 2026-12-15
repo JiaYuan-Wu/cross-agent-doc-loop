@@ -1,0 +1,98 @@
+---
+name: diagnosing-flow
+description: "出现 BLOCKED 或 ERROR 拦截、任务长时间 STALLED、collect 合并被拒、pre-commit 钩子拦截、或发现会话没读技能就直接开写时必须使用。用于按固定顺序定位根因，禁止凭猜测修复。"
+stage: 0
+version: "1.2"
+next: verification-before-done
+---
+
+# 流程故障诊断
+
+## 一、适用与不适用
+
+**适用**：
+1. `dispatch` 或 `collect` 打印 `[BLOCKED]`。
+2. `sync` 把任务标为 `STALLED`，或任务卡处于 `BLOCKED`。
+3. `pre-commit` 钩子拦截提交。
+4. 会话明显跳步，例如没写调研就拆卡、没跑验证就报完成。
+5. `doctor` 出现 `[FAIL]`。
+
+**不适用**：
+1. 代码本身逻辑错误（实现层的 bug），那属于写代码的问题。
+2. 性能不达标，那属于契约与实现的问题。
+这两类问题的排查顺序与本技能不同，不要套用本技能的四步。
+
+## 二、诊断顺序（固定四步，禁止跳步）
+
+1. **读脚本原始输出**：完整读完终端输出，锁定**第一条** `[BLOCKED]` 或 `[ERROR]`，后面打印的往往是前一条的连带结果。禁止凭印象替换成别的报错。
+2. **读子会话日志**：`.ai\logs\<Txx>.log`，看最后 20 行与最早 20 行。最早几行能看出它是否读了契约，最后几行能看出卡在哪一步。
+3. **读沙盒真实状态**：分支、提交数、工作区是否干净。命令见下方对照表。
+4. **读契约文档**：任务卡 `TASK-CONFIG`、`HANDOVER`、`docs/03_RESEARCH.md`，核对三者是否一致。
+
+前一步没有结论，不许进下一步。跳步会让结论建立在猜测上。
+
+## 三、`dispatch`、`collect` 与 `doctor` 拦截对照表
+
+| 报错原文（脚本真实输出） | 根因 | 修复动作 |
+| :--- | :--- | :--- |
+| `[BLOCKED] dispatch 必须在 main 分支执行` | 在沙盒里跑了主控命令 | `git -C <主仓库根> checkout main`，并回到主仓库目录执行 |
+| `[BLOCKED] docs/ 存在未提交改动` | 任务卡或 SPEC 没提交 | 先提交 `docs/`，再 `dispatch` |
+| `[BLOCKED] 任务卡配置门禁未通过` 且提示 `缺少 task_id 或 branch` / `任务编号重复` / `branch ... 不匹配` / `whitelist 为空` / `whitelist 禁止通配或目录` / `缺少 TASK-CONFIG` / `verify_cmd 为空` | 任务卡字段不完整或格式不合规 | 按提示补齐或改正任务卡相应字段，重新提交 `main` 后再 `dispatch` |
+| `[BLOCKED] 任务卡配置门禁未通过` 且提示 `前置依赖 Txx 尚未归档（depends_on 未满足）` | 任务未等前置完成就标了 `READY`，或依赖编号写错 | 把该任务卡改为 `status: WAITING` 等前置归档自动解锁；编号写错就改为正确编号并提交 |
+| `[BLOCKED] 任务卡配置门禁未通过` 且提示 `契约未冻结：docs/02_SPEC.md ...` | `02_SPEC.md` 仍为占位模板或章节为空 | 按 `freezing-spec` 技能填完三节、删掉「待填写」并提交；只有 `fix/*` 快速通道豁免 |
+| `[BLOCKED] 任务存在循环依赖，无法分波` 或 `[BLOCKED] 依赖分组失败` | `depends_on` 形成环或指向错误任务 | 检查各任务卡的 `depends_on`，消除环后重新提交 `main` 再 `dispatch` |
+| `[BLOCKED] 调研门禁未通过` 且提示 `未填写 research_id` | 任务卡缺调研挂接 | 在 `TASK-CONFIG` 加 `"research_id"`；纯业务逻辑填 `"N/A"`；`fix/*` 可留空 |
+| `[BLOCKED] 调研门禁未通过` 且提示 `未在 docs/03_RESEARCH.md 中找到` | 编号写了但文档里没有对应课题 | 到 `03_RESEARCH.md` 补该 `RC` 课题，或改成已存在的编号 |
+| `[BLOCKED] 调研门禁未通过` 且提示 `候选不足 2 个` | 对比表写成竖排，或只列了 1 个候选 | 改成「维度在行、候选在列」横排表，补齐第 2 个候选；S 级调研写 `- **调研深度**：S` 走豁免 |
+| `[BLOCKED] 主仓库不在 main 分支`（collect） | 主仓库切走了 | `git -C <主仓库根> checkout main` |
+| `[BLOCKED] 主仓库 main 分支存在未提交改动` | 主仓库有脏文件 | 提交或 `git stash` 后重跑 `collect` |
+| `[BLOCKED] 沙盒 '...' 有未提交改动，拒绝合并以防丢代码` | 子会话漏提交 | 进沙盒 `git add` 白名单文件与本任务卡后提交，再回主仓库 `collect` |
+| `[BLOCKED] 任务 Txx 的 HANDOVER JSON 缺失，或 status 不为 READY_FOR_MERGE，或 mve_passed 不为 true` | 回执没写全，或两处 `status` 不一致 | 在沙盒把 YAML `status` 与 JSON `"status"` 同时改为 `READY_FOR_MERGE`，`mve_passed` 置 `true`，提交后再 `collect` |
+| `[BLOCKED] 沙盒当前分支为 '...'，与任务卡声明的 '...' 不一致` | 沙盒建错分支 | 核对任务卡 `branch` 与沙盒实际分支，二者必须完全一致 |
+| `[BLOCKED] 检测到越界修改白名单之外的文件，已物理拦截合并` | 子会话改了白名单外的文件 | 在沙盒 `git checkout main -- <越界文件>` 还原；确需修改则回主仓库改任务卡 `whitelist` 并重新派发 |
+| `[BLOCKED] 验收命令实测失败（退出码 N）` | `verify_cmd` 在 script 亲自重跑时不通过 | 回沙盒按原命令重跑，修到通过为止，不许改命令或跳过用例 |
+| `[ERROR] 提交被 pre-commit 拦截` 且提示 `禁止向 main 直接提交业务代码` | 绕开 `collect` 直接推业务代码 | 撤销该提交，改为走 `dispatch` 到 `collect` 流程，禁止用 `--no-verify` |
+| `[ERROR] 提交被 pre-commit 拦截` 且提示 `禁止提交密钥或凭据文件` | 暂存了 `.env`、`*.key`、`*.pem` | `git restore --staged <文件>` 移出暂存区，并把该文件加入 `.gitignore` |
+| `[FAIL] context/CURRENT.md 版本号(v1.0.0)与主干 tag(v1.0.9) 一致` | `CURRENT.md` 热状态过期，或主会话提交后漏打 tag | 主会话直接提交后运行 `orchestrate.ps1 tag`，由脚本补写 `CURRENT.md` 并打新 tag；若刚合并完，可手动把 `CURRENT.md` 改为主干最高 tag 并按规范补打 tag 后重跑 `doctor` |
+| `[FAIL] context/CURRENT.md 写明版本号且与主干 tag v1.0.9 一致` | `CURRENT.md` 缺少「当前版本 tag」行 | 在 `CURRENT.md` 补一行「- **当前版本 tag**：`v1.0.9`」，数字换成实际主干最高 tag；或提交后运行 `orchestrate.ps1 tag` |
+| `[ERROR] 版本 tag vX.Y.Z 创建失败，未收尾` | `collect` 或 `tag` 打 tag 失败（如 tag 重名） | 按提示手动执行 `git tag -a <版本> -m "<说明>"`，再重跑 `doctor` 确认第 9 项 PASS |
+| `[BLOCKED] 缺少 context/CURRENT.md` 或 `缺少「- **当前版本 tag**」行`（collect） | 热状态文件缺失或版本行被删 | 恢复 `CURRENT.md` 及版本行（当前主干最高 tag），再重跑 `collect` |
+
+## 四、`STALLED` 与 `BLOCKED` 的处置差异
+
+**STALLED**（日志超过 `$StallMinutes` 分钟无更新）：
+1. 看日志最后 20 行，确认是「真卡住」还是「日志没刷新但仍在跑」。
+2. 真卡住：先 `drop` 销毁沙盒再重新 `dispatch`，保留任务卡不动。
+3. 日志没刷新：让 `sync` 再跑一次观察，不要立刻销毁。
+
+**BLOCKED**（子会话主动声明遇阻）：
+1. 先读 `HANDOVER.blockers`，那里写了卡点与已尝试的修复。
+2. 按 `next_action` 处理，多数情况是补契约或补依赖，不需要销毁沙盒。
+3. 只有确认沙盒已不可用时才 `drop`，销毁即丢失现场。
+
+## 五、技能未触发的自查（流程跳步）
+
+三种征象，出现任一即视为技能未生效：
+1. 会话第一件事是写代码，没有读 `01_INTENT.md` 或 `03_RESEARCH.md`。
+2. 任务卡出现了，但 `03_RESEARCH.md` 里没有对应 `RC` 编号。
+3. `HANDOVER.mve_evidence` 写的是「已测试通过」而不是命令加输出。
+
+根因通常是三种之一：`AGENTS.md` 没读、`.ai/skills/INDEX.md` 没读、派发口令里没提技能。修法是把派发口令补上这句：
+
+```
+开工前先读 .ai/skills/INDEX.md，按 S1 到 S5 顺序执行，命中即读全文。
+```
+
+## 六、硬禁项
+
+1. 禁止不看原始输出就猜根因，包括「大概是权限问题」这类无依据判断。
+2. 禁止删除或清空 `.ai/logs/` 掩盖问题。
+3. 禁止用 `git reset --hard`、`git push --force`、`git commit --no-verify` 清除现场。
+4. 禁止把 `BLOCKED` 直接改成 `READY_FOR_MERGE` 蒙混过关，`collect` 会重跑验收并再次拦截，且会污染交接记录。
+5. 禁止修改 `verify_cmd` 或删测试用例来绕过门禁 4。
+
+## 七、反例
+
+**反例 1**：`collect` 报越界修改，直接把文件追加进 `whitelist` 再 `collect`。正确做法是先判断这个文件该不该被改，不该改就还原，该改就回主仓库调整任务边界后重新派发。白名单是边界声明，改动它等于改动契约，必须留痕。
+
+**反例 2**：看到 `STALLED` 立刻 `drop` 重建。正确做法是先看日志，确认是真卡死。有些任务在跑长时间测试，日志只在结束时写入，误判会白丢一轮工作。

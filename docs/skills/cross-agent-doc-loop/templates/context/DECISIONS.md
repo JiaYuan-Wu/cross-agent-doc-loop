@@ -1,0 +1,85 @@
+# DECISIONS — 关键技术决策与踩坑账本
+
+> 只记录已实测验证的架构决策、不可违背的边界约束与历史踩坑根因，禁止粘贴大段实现代码。新增决策按时间倒序或编号追加。
+
+## D-01：Windows PowerShell 5.1 编码与外部命令错误处理
+- **结论**：`.ai/scripts/orchestrate.ps1` 必须保存为 **UTF-8 with BOM**；本机禁止直接运行 `.ps1`，统一使用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...` 调用。
+- **原因**：PowerShell 5.1 会把无 BOM 的 UTF-8 脚本按 ANSI 解析导致中文语法错乱；且在 `$ErrorActionPreference = "Stop"` 下，外部命令输出到 stderr（即使带 `2>$null`）也会被升级为终止异常，因此外部命令必须通过 `Invoke-QuietNative` 临时降级 `Continue` 执行。
+
+## D-02：`docs/STATE.md` 与 `.workbuddy/` 不纳入 Git，跨 Agent 数据统一放 `context/`
+- **结论**：`docs/STATE.md`（已通过 `git rm --cached` 解除跟踪）与 `.workbuddy/` 保留在 `.gitignore` 中；所有需要跨 Agent 共享的状态、决策、交接日志与环境速查统一放入受 Git 跟踪的 `context/`。
+- **原因**：`sync` 每次刷新都会改写 `STATE.md` 时间戳，若纳入 Git 会导致 `collect` 门禁 0/1 因工作区不干净而自锁；`.workbuddy/` 则是特定工具私有目录，其他 Agent 无法读取。
+
+## D-03：`pre-commit` 与 `collect` Squash 合并的双向契约
+- **结论**：`main` 分支默认拦截所有业务代码提交；仅当 `AI_SQUASH_MERGE=1` 且 `.ai/logs/.squash_allowlist` 同时存在、且暂存路径逐行严格匹配时才放行。`.ai/hooks/pre-commit` 在 `.gitattributes` 中锁定 `eol=lf`。
+- **细节约束**：
+  - `orchestrate.ps1` 写 `.squash_allowlist` 时必须使用纯 LF（`WriteAllText` + `` `n ``），来源必须是门禁 3 核验过的 `git -c core.quotepath=false diff --name-only --no-renames` 真实路径（`pre-commit` 侧用 `tr -d '\r'` 兜底）。
+  - 钩子用 `-z` NUL 分隔与 `--no-renames` 读取暂存区，防止空格/中文/百分号路径或重命名绕过检查；删除误提交密钥走独立放行分支，新增/修改密钥全分支拦截。
+
+## D-04：`collect` 信任边界与任务卡交接防呆
+- **结论**：`branch`、`whitelist`、`verify_cmd`、`title` 一律以 `main` 上冻结的任务卡为准，Worktree 沙盒任务卡仅允许提供 `HANDOVER` JSON。
+- **细节约束**：
+  - 子会话遇阻（连续 3 次失败或契约矛盾）走分支 B：`status` 设 `BLOCKED`、`mve_passed` 保持 `false`、`delivered_files` 保持数组 `[]`，**保存文件后直接退出，严禁 `git commit`**。
+  - `Format-MarkdownCell` 转义竖线只能写单反斜杠 `\|`，不能写双反斜杠。
+
+## D-05：多 Worktree 并发防冲突：`context/` 仅允许主会话或 `collect` 在 `main` 写入
+- **结论**：子会话（`feat/Txx-*`）**严禁直接修改 `context/` 文件**，必须把要沉淀的经验/注意事项填在任务卡 `HANDOVER` JSON 的 `"context_notes"` 字段中；由 `orchestrate.ps1 collect` 在 `main` 合并归档时自动追加到 `context/SESSION_LOG.md`，再由主会话同步刷新 `context/CURRENT.md`。
+- **原因**：若多个并行 Worktree 同时修改 `context/CURRENT.md` 或 `SESSION_LOG.md`，`collect` 合并必然冲突且会触犯文件白名单拦截。
+
+## D-06：`AGENTS.md` 规则瘦身、归档防篡改与 `fix/*` 通道统一
+- **结论**：`AGENTS.md` 精简保留核心红线/输出规范/角色流程（控制在 10 KB 内，远离 Antigravity `24,000` 字节单文件截断线），详细模板与调度表拆至 `docs/WORKFLOW_REF.md`；`collect` 归档任务卡始终取 `main` 冻结正文 + 沙盒 `HANDOVER` 回执；2 文件以内小 Bug 跳过 `01_INTENT`/`02_SPEC` 后仍走极简 `Txx` 任务卡与 `collect` 门禁。
+- **原因**：避免主规则触及 24 KB 截断线导致底部模板失效，修复 `merge --squash` 覆盖任务卡正文导致的归档污染，同时消除 `fix/*` 分支与 `pre-commit` 之间的合入矛盾。
+
+## D-07：多会话并行的版本号单一来源与会话命名
+- **结论**：版本号只认 `main` 主干一处，任何会话严禁自行指定版本号或 git tag；采用 git tag 从 `v1.0.0` 起步，每次合并回 `main` 成功后由合并动作读取主干最高 tag 自动递增。会话命名格式 `T<编号>-<任务目标>`，编号与任务卡 `Txx` 一一对应。
+- **原因**：多个会话并发时若各自持有版本号，会出现「两个任务都从 v1 起步，各自做完都以为自己是 v2，合并时互相认不出对方版本」的丢失更新问题。
+
+## D-08：并行机制的脚本落地方案（自动分波、自动合并、自动打 tag）
+- **结论**：`dispatch` 用贪心分波算法（白名单零重叠 + `depends_on` 满足）自动算并行波次；`sync` 巡检发现 `READY_FOR_MERGE` 且主仓库干净时自动 `collect`；`collect` 提交成功后按主干最高 tag 的 patch 加一打版本 tag。
+- **细节约束**：
+  - `collect` 与 `drop` 末尾的 `sync` 必须带 `-NoAutoMerge`，否则会与 `sync` 自动合并形成递归回环。
+  - PowerShell 函数返回数组时禁止对结果再套 `@()`，否则多一层嵌套让遍历退化；循环依赖分支必须清空 `$nextRound`，否则产出重复波次。
+
+## D-09：流程分层加载（技能库）与开源调研硬门禁
+- **结论**：`AGENTS.md` 只保留红线与协议骨架，执行细节拆到 `.ai/skills/`（`INDEX.md` + 各 `SKILL.md`，YAML `description` 写触发条件）；非业务核心能力必须先调研并冻结 `RC-xx` 到 `docs/03_RESEARCH.md`，否则 `dispatch` 拒绝派发。
+- **原因**：主宪法堆满执行细节会触及 24 KB 截断线；手搓通用能力（ini 解析、重试退避、日志轮转）是返工与漏洞的主要来源。
+
+## D-10：技能库接力契约、调研结构门禁与证据采集脚本
+- **结论**：技能按 S1 到 S4 顺序接力（S0 横切诊断），每个技能写 `stage` / `version` / `next`，出口判据不满足不得进入下一阶段；`dispatch` 对 `RC` 段落做结构校验（候选 2 到 3 个、表横排、含「选用」结论），`doctor` 第 8 项校验技能库索引与元数据一致。
+- **原因**：只做子串匹配的门禁等于假门禁，写一句「见 RC-01」就能过；技能之间没有串联则跳步无痕迹。
+
+## D-11：loop 技能是项目骨架的上游单一来源
+- **结论**：骨架级改动（`AGENTS.md`、`.ai/`、`docs` 模板、`init-project.ps1`）必须先在 `cross-agent-doc-loop` 的 `templates/` 内改完，用临时目录跑通 `init-project.ps1` 与 `doctor`，再回灌项目；禁止只改项目单侧。
+- **原因**：只改项目会让新项目初始化仍是旧骨架，形成「本项目有门禁、新项目没有」的分裂。模板内禁止写具体项目绝对路径，统一用 `<主仓库根>` 占位。
+
+## D-12：本地垃圾回收（gc）与自动回收策略
+- **结论**：新增 `gc` 命令（默认预览、`-Apply` 执行），由 `sync` 每次巡检末尾自动执行，保留期默认 7 天；回收对象限「可再生成」或「已合并且已归档」的本地文件。活跃任务（`READY` / `WAITING` / `RUNNING` / `READY_FOR_MERGE` / `BLOCKED`）的沙盒与分支、未合并分支、`docs/`、`context/`、`docs/archive/`、`skill-gap.log` 永久保留。
+- **原因**：骨架的运行产物只落在本地（日志、备份、沙盒、缓存），不清理会持续占用磁盘；直接给删除命令又不能防误删，必须同时具备「保留期 + 活跃资源判定 + 预览开关 + 失败不中断」四道约束。
+- **细节约束**：
+  - 只在 `main` 主仓库执行，沙盒内（`.git` 为文件）拒绝运行；删除沙盒走 `git worktree remove --force` 并补 `prune`，删除分支走 `git branch -d`。
+  - 构建缓存仅当已被 `.gitignore` 忽略时才回收，tracked 目录一律不碰；未注册的 `../<repo>-wt-Txx` 目录必须含 `.ai/scripts/orchestrate.ps1` 才认定为本骨架产物。
+  - `sync -NoGC` 可关闭当次自动回收；`gc` 与 `gc -Apply` 的语义必须在所有文档、`help` 与 `doctor` 提示中保持一致。
+
+## D-13：README.md 与 docs/小白操作手册.md 随开发同步编写
+- **结论**：两份面向用户的文档属于功能交付的一部分，随任务同步编写。任务卡改动任何用户可见能力（命令、入口、配置项、依赖安装、对外行为、报错文案）时，必须把对应文档写进 `whitelist` 并在同一任务内更新；当前业务功能为 0，两份文件允许暂不存在，由首个面向用户的任务创建初始版本。
+- **约束**：纯内部重构、补测试、脚手架整理不强制改文档；禁止把未实现功能写成已实现；命令示例必须整段可复制，不留占位符；`verification-before-done` 第 2.5 步核对，`HANDOVER.context_notes` 写明是否触发及更新了哪份文档。
+- **状态**：当前只落规范，不加脚本门禁（用户明确要求目前仅增加项目规范规则）。
+
+## D-14：每次改动落 main 必升版本 tag（覆盖 collect 与主会话直提）
+- **结论**：版本号规则覆盖全部落到 `main` 的提交。`collect` 合并成功后仍由脚本自动递增；主会话直接提交的规范、文档、配置、脚本改动在提交成功后，同样读取主干最高 `vX.Y.Z` 的 patch 加一打新 tag，并在 `context/CURRENT.md` 写明当前版本。不同内容禁止复用同一版本号，未打 tag 视为未收尾。
+- **原因**：此前规范只写 `collect` 自动打 tag，主会话直接提交的规范改动依赖人工自觉，漏打不会报错，版本号会与主干状态脱节。
+- **边界**：只约束落到 `main` 的 Git 提交；`sync` 刷新的忽略文件（`docs/STATE.md` 等）不入库、不升版。当前为规范约束，由角色 A 收尾第 4 步执行，未新增脚本门禁。
+
+## D-15：上下文压缩后的恢复规程与 doctor 第 9 项版本号一致性校验
+- **结论**：上下文压缩或新会话重启后，禁止仅凭摘要继续动手；必须按「`sync` → `CURRENT.md` → `SESSION_LOG.md` 最近 2 条 → 当前任务卡 `HANDOVER` → 有分歧查 `DECISIONS.md` → 命中阶段重读 `SKILL.md` 全文」的顺序恢复。同时 `doctor` 增加第 9 项：`context/CURRENT.md` 写明的版本号必须等于主干最高 `vX.Y.Z` tag；尚无 tag 的新项目跳过该项并 PASS。
+- **原因**：压缩会丢失临时推理、文件细节和口头约定，摘要可能失真或沿用过期热状态；只靠规范提醒容易跳过重读。把版本号与主干 tag 的一致性做成脚本检查，可以直接发现 `CURRENT.md` 过期或漏打 tag。
+- **边界**：doctor 只读，不修复文件；无 `vX.Y.Z` tag 时跳过第 9 项，保证 `init-project.ps1` 新建项目开箱即可通过体检。
+
+## D-16：流程闭环加固（版本自动化闭环、依赖与配置门禁、契约冻结技能、缺口回收）
+- **结论**：
+  1. `collect` 在合并提交内同提交更新 `context/CURRENT.md` 版本行并打同号 tag，tag 失败即报错退出且禁止打印 `[DONE]`；新增 `orchestrate.ps1 tag` 供主会话直接提交后补写 `CURRENT.md` 并打 tag，消除「打 tag 后 CURRENT 过期、改完 CURRENT 又产生未打 tag 提交」的互锁。
+  2. `dispatch` 新增任务卡配置门禁（编号唯一、branch 匹配、whitelist 非空且禁通配、verify_cmd 非空、depends_on 全部已归档）、契约门禁（非 `fix/*` 要求 `02_SPEC.md` 无「待填写」且三节有内容）；`Get-ParallelGroups` 遇到循环依赖直接 `BLOCKED`，不再降级并行。
+  3. 新增 S3 技能 `freezing-spec` 填补契约冻结阶段，阶段顺延为 S1 到 S5；`02_SPEC.md` 模板删除与 `03_RESEARCH.md` 重复的调研对比段，改为依赖与许可清单。
+  4. 主会话收尾必须读取 `.ai/logs/skill-gap.log`，转入 `INDEX.md` 缺口表或补技能后清空，缺口记录不再只写不读。
+- **原因**：collect 打 tag 不更新 CURRENT 与 doctor 第 9 项形成死循环；依赖未满足或成环时原逻辑把整批当同组派发，实际并行执行且与文案矛盾；契约冻结是唯一没有可执行标准与门禁的阶段；缺口日志只写不读等于没记。
+- **边界**：`fix/*` 快速通道豁免契约与调研门禁，但仍受配置门禁约束；doctor 仍为 9 项，未新增体检项；模板内禁止写具体项目绝对路径。
