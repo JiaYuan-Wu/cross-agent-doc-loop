@@ -693,7 +693,7 @@ function Invoke-GarbageCollection {
 switch ($Command) {
     "help" {
         Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
-        Write-Host "  doctor          只读体检 8 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研/技能库）"
+        Write-Host "  doctor          只读体检 9 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研/技能库/版本号）"
         Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree、映射依赖，并生成/拉起子会话（含调研结构门禁）"
         Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md（含自动垃圾回收）"
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 自动解锁下波"
@@ -795,6 +795,32 @@ switch ($Command) {
         }
         Report-Check ($skillIssues.Count -eq 0) "技能库索引与元数据一致（$skillDirCount 个技能）" ("问题: " + ($skillIssues -join "; "))
 
+        # 第 9 项：CURRENT.md 版本号必须等于主干最高 vX.Y.Z tag（防压缩或交接后热状态过期）
+        $versionOk = $false
+        $versionName = ""
+        $versionHint = ""
+        $tagRaw = @(Invoke-QuietNative { git tag -l "v*" })
+        $verTags = @($tagRaw | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' })
+        if ($verTags.Count -eq 0) {
+            $versionOk = $true
+            $versionName = "context/CURRENT.md 版本号与主干一致（尚无版本 tag，首次发布前跳过）"
+        } else {
+            $latestTag = ($verTags | Sort-Object { [version]$_.Substring(1) } | Select-Object -Last 1)
+            $curText = if (Test-Path $curFile) { Get-Content $curFile -Raw -Encoding UTF8 } else { "" }
+            $vm = [regex]::Match($curText, '当前版本\s*tag[^\r\n]*?(v\d+\.\d+\.\d+)')
+            if (-not $vm.Success) {
+                $versionName = "context/CURRENT.md 写明版本号且与主干 tag $latestTag 一致"
+                $versionHint = "在 context/CURRENT.md 补一行「- **当前版本 tag**：$latestTag」，版本号只认 main 主干最高 tag"
+            } elseif ($vm.Groups[1].Value -ne $latestTag) {
+                $versionName = "context/CURRENT.md 版本号($($vm.Groups[1].Value))与主干 tag($latestTag) 一致"
+                $versionHint = "把 context/CURRENT.md 的版本号改成 $latestTag；若刚提交了改动未打 tag，按规范先打新 tag"
+            } else {
+                $versionOk = $true
+                $versionName = "$($vm.Groups[1].Value) 与主干最高 tag 一致（context/CURRENT.md）"
+            }
+        }
+        Report-Check $versionOk $versionName $versionHint
+
         $gitUser = (Invoke-QuietNative { git config --get user.name })
         $gitMail = (Invoke-QuietNative { git config --get user.email })
         if ([string]::IsNullOrWhiteSpace($gitUser) -or [string]::IsNullOrWhiteSpace($gitMail)) {
@@ -807,7 +833,7 @@ switch ($Command) {
             Write-Host "`n[DOCTOR FAILED] 发现 $failures 项异常，请按上方提示修复。`n" -ForegroundColor Red
             exit 1
         }
-        Write-Host "`n[DOCTOR PASS] 全部 8 项工程健康检查通过！`n" -ForegroundColor Green
+        Write-Host "`n[DOCTOR PASS] 全部 9 项工程健康检查通过！`n" -ForegroundColor Green
     }
 
     "dispatch" {

@@ -30,7 +30,7 @@ S1 grillme            → S2 research-open-source → S3 writing-task-cards → 
 | S2 | `research-open-source` | 用户提出新业务需求，或需要引入任何非业务核心能力 | 1.1 | [research-open-source/SKILL.md](research-open-source/SKILL.md) |
 | S3 | `writing-task-cards` | 契约冻结后，需要把需求拆成可并行的 `Txx` 任务卡 | 1.1 | [writing-task-cards/SKILL.md](writing-task-cards/SKILL.md) |
 | S4 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.2 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
-| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发 | 1.0 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
+| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发 | 1.1 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
 
 ## 三、加载规则
 
@@ -67,6 +67,7 @@ next: <完成后应读的下一个技能名，末端写 diagnosing-flow>
 
 | 版本 | 日期 | 变更内容 |
 | :---: | :--- | :--- |
+| 1.3 | 2026-12-15 | `diagnosing-flow` 升 1.1，增加 `doctor` 第 9 项版本号与主干 tag 不一致、缺失版本行两条对照；`verification-before-done` 同批保持 1.2 |
 | 1.2 | 2026-12-15 | `verification-before-done` 新增第 2.5 步配套文档核对，S4 出口判据补「用户可见改动已同步 `README.md` 与 `docs/小白操作手册.md`」 |
 | 1.1 | 2026-12-12 | 四个技能补齐 `stage` / `version` / `next` 元数据；`research-open-source` 增加证据采集脚本用法、对比表横排硬约束、S 级豁免规则；新增 `diagnosing-flow` 横切技能 |
 | 1.0 | 2026-12-11 | 建立技能库，首批四个技能与索引 |

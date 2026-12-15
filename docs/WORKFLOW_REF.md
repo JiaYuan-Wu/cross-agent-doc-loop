@@ -88,7 +88,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印六个命令的简明用法 | 无 |
-| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 8 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口、`03_RESEARCH.md` 调研冻结区、技能库索引与元数据） | 无 |
+| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 9 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口、`03_RESEARCH.md` 冻结区、技能库索引与元数据、`CURRENT.md` 版本号与主干最高 tag 一致；尚无 tag 时跳过第 9 项） | 无 |
 | `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，先过调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，任务卡写好 `task_id`、`branch` 与 `research_id` |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **自动递增主干版本 tag** -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |

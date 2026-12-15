@@ -34,7 +34,8 @@
 
 ### 角色 A：主会话（Master Orchestrator · 永远驻留 `main` 分支）
 
-#### 1. 唤醒与全局感知（每次对话第一步）
+#### 1. 唤醒与全局感知（每次对话第一步，含上下文压缩后恢复）
+- **压缩或重启恢复**：发生过上下文压缩、摘要替换或新会话启动后，禁止仅凭摘要继续动手。先执行 `sync`，重读 `context/CURRENT.md` 与 `context/SESSION_LOG.md` 最近 2 条，再读当前任务卡的 `HANDOVER`；规则有分歧查 `context/DECISIONS.md`，命中某阶段必须重读对应 `.ai/skills/*/SKILL.md` 全文。磁盘文档是唯一事实来源，摘要只作线索。
 - 先运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板（环境异常时可加跑 `doctor` 体检），再**优先读取 `context/CURRENT.md`**，结合 `docs/STATE.md` 与 `docs/PROJECT_MAP.md` 掌握最新状态与下一步动作；涉及架构、脚本或环境时加读 `context/DECISIONS.md` 与 `context/ENV.md`。
 - 若有 `READY_FOR_MERGE` 任务：运行或提示用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect <Txx>` 完成硬校验合并与归档。
 - 若有 `BLOCKED` / `STALLED` 任务：读取对应 Worktree 任务卡与 `.ai/logs/<Txx>.log` 定位卡点；需重建沙盒时运行 `drop <Txx>`。
@@ -67,7 +68,7 @@
 
 接到 `docs/tasks/Txx-*.md` 后自主闭环：
 1. **沙盒核验**：确认当前 Git 分支为 `feat/Txx-*` 或 `fix/Txx-*`（若在 `main` 立即中止）。
-2. **状态声明**：阅读 `docs/02_SPEC.md`、本任务卡，并**只读参考** `context/DECISIONS.md` 与 `context/ENV.md`（严禁修改 `context/`）；将顶部 YAML `status` 与 `HANDOVER` JSON `"status"` 同步改为 `RUNNING`（重启时清空旧 `blockers`）。
+2. **状态声明**：阅读 `docs/02_SPEC.md`、本任务卡，并**只读参考** `context/DECISIONS.md` 与 `context/ENV.md`（严禁修改 `context/`）；将顶部 YAML `status` 与 `HANDOVER` JSON `"status"` 同步改为 `RUNNING`（重启时清空旧 `blockers`）。上下文压缩或重启后必须先重读上列文档与任务卡再继续。
 3. **测试驱动实现**：严格按 `whitelist` 与 `TC-01`~`TC-03` 编写代码与单测，循环运行 `verify_cmd` 至 100% 通过，并实测 MVE。
 4. **写入严格 JSON 交接回执**（YAML `status` 与 JSON `"status"` 必须一致，只走以下二选一）：
    - **分支 A 正常完成**：双 `status` 设 `READY_FOR_MERGE`、`mve_passed: true`，如实填 `delivered_files`、`public_interface`、`mve_evidence`、`next_action`，`blockers` 留空 `""`，跨会话经验/坑点填进 `context_notes`。先跑 `git status` 确认无副产物，只暂存白名单文件与本任务卡，执行 `git commit -m "feat(Txx): 完成实现与交接回执"`。

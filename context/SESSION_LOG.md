@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-15 | Agent: WorkBuddy | 上下文压缩恢复规程与 doctor 第 9 项版本号校验
+- **改动摘要**：① `orchestrate.ps1` 的 `doctor` 扩为 9 项，新增 `context/CURRENT.md` 写明的版本号必须等于主干最高 `vX.Y.Z` tag；无版本 tag 的新项目跳过并 PASS，缺版本行或版本不一致均 FAIL 并给出修复建议；`help` 与结束文案同步改为 9 项；② `AGENTS.md` 角色 A 唤醒第 1 步增加「压缩或重启恢复」：先 `sync`，重读 `CURRENT.md`、`SESSION_LOG.md` 最近 2 条、任务卡 `HANDOVER`，有分歧查 `DECISIONS.md`，命中阶段重读 `SKILL.md` 全文，禁止仅凭摘要动手；角色 B 状态声明同步一句；③ `CURRENT.md` 顶部写恢复入口并写明 `v1.0.9`；`WORKFLOW_REF.md`、模板 `ENV.md`、模板 `CURRENT.md` 同步 9 项与恢复入口；④ `diagnosing-flow` 升 `1.1` 并补两条 doctor 第 9 项对照，`INDEX.md` 升 `1.3`；上游技能 `cross-agent-doc-loop` 升 `v1.1.4`；⑤ 决策账本追加 D-15。
+- **验证结果**：项目内三向实测：版本不一致时 `[FAIL] context/CURRENT.md 版本号(v1.0.9)与主干 tag(v1.0.8) 一致`、退出码 1；临时改回 `v1.0.8` 后 9 项全 PASS、退出码 0；缺版本行时 `[FAIL] context/CURRENT.md 写明版本号且与主干 tag v1.0.8 一致`、退出码 1。无 tag 临时仓库（`_doc9-smoke`，已清理）9 项全 PASS，第 9 项输出「尚无版本 tag，首次发布前跳过」、退出码 0。模板与项目的 `AGENTS.md`、`WORKFLOW_REF.md`、`orchestrate.ps1`、`INDEX.md`、`diagnosing-flow` 逐项 diff 同源，脚本 BOM 与语法校验通过。
+- **遗留 / 下一步**：两份使用文档仍待首个面向用户的任务产出；真实业务端到端流程未跑。
+
 ## 2026-12-15 | Agent: WorkBuddy | 版本号规则覆盖全部 main 提交
 - **改动摘要**：① `AGENTS.md` 第四节第 3 条改为「每次改动必递增，主干单一来源」：主会话直接提交到 `main` 的规范、文档、配置、脚本改动，提交成功后同样取主干最高 `vX.Y.Z` 的 patch 加一打新 tag，不同内容禁止复用同一版本号，未打 tag 视为未收尾；② 角色 A 收尾步骤新增第 4 步打/核对版本 tag；③ `docs/WORKFLOW_REF.md` 版本 tag 规则同步；④ 决策账本追加 D-14（边界：只约束入库的 `main` 提交，忽略文件不升版；当前为规范约束，未加脚本门禁）；⑤ 上游技能模板同步升 v1.1.3。
 - **验证结果**：模板与项目的 `AGENTS.md`、`docs/WORKFLOW_REF.md` 逐项 diff 同源；`AGENTS.md` 约 16.1 KB，未逼近 24 KB 上限；`doctor` 8 项 PASS。

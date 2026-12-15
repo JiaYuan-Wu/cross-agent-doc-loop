@@ -2,7 +2,7 @@
 name: diagnosing-flow
 description: "出现 BLOCKED 或 ERROR 拦截、任务长时间 STALLED、collect 合并被拒、pre-commit 钩子拦截、或发现会话没读技能就直接开写时必须使用。用于按固定顺序定位根因，禁止凭猜测修复。"
 stage: 0
-version: "1.0"
+version: "1.1"
 next: verification-before-done
 ---
 
@@ -31,7 +31,7 @@ next: verification-before-done
 
 前一步没有结论，不许进下一步。跳步会让结论建立在猜测上。
 
-## 三、`dispatch` 与 `collect` 拦截对照表
+## 三、`dispatch`、`collect` 与 `doctor` 拦截对照表
 
 | 报错原文（脚本真实输出） | 根因 | 修复动作 |
 | :--- | :--- | :--- |
@@ -49,6 +49,8 @@ next: verification-before-done
 | `[BLOCKED] 验收命令实测失败（退出码 N）` | `verify_cmd` 在 script 亲自重跑时不通过 | 回沙盒按原命令重跑，修到通过为止，不许改命令或跳过用例 |
 | `[ERROR] 提交被 pre-commit 拦截` 且提示 `禁止向 main 直接提交业务代码` | 绕开 `collect` 直接推业务代码 | 撤销该提交，改为走 `dispatch` 到 `collect` 流程，禁止用 `--no-verify` |
 | `[ERROR] 提交被 pre-commit 拦截` 且提示 `禁止提交密钥或凭据文件` | 暂存了 `.env`、`*.key`、`*.pem` | `git restore --staged <文件>` 移出暂存区，并把该文件加入 `.gitignore` |
+| `[FAIL] context/CURRENT.md 版本号(v1.0.0)与主干 tag(v1.0.9) 一致` | `CURRENT.md` 热状态过期，或主会话提交后漏打新 tag | 把 `CURRENT.md` 的版本号改为主干最高 tag；若刚提交改动未打 tag，按规范打新 tag 后重跑 `doctor` |
+| `[FAIL] context/CURRENT.md 写明版本号且与主干 tag v1.0.9 一致` | `CURRENT.md` 缺少「当前版本 tag」行 | 在 `CURRENT.md` 补一行「- **当前版本 tag**：`v1.0.9`」，数字换成实际主干最高 tag |
 
 ## 四、`STALLED` 与 `BLOCKED` 的处置差异
 
