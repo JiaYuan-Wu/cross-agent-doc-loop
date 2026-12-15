@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-15 | Agent: WorkBuddy | 版本号规则覆盖全部 main 提交
+- **改动摘要**：① `AGENTS.md` 第四节第 3 条改为「每次改动必递增，主干单一来源」：主会话直接提交到 `main` 的规范、文档、配置、脚本改动，提交成功后同样取主干最高 `vX.Y.Z` 的 patch 加一打新 tag，不同内容禁止复用同一版本号，未打 tag 视为未收尾；② 角色 A 收尾步骤新增第 4 步打/核对版本 tag；③ `docs/WORKFLOW_REF.md` 版本 tag 规则同步；④ 决策账本追加 D-14（边界：只约束入库的 `main` 提交，忽略文件不升版；当前为规范约束，未加脚本门禁）；⑤ 上游技能模板同步升 v1.1.3。
+- **验证结果**：模板与项目的 `AGENTS.md`、`docs/WORKFLOW_REF.md` 逐项 diff 同源；`AGENTS.md` 约 16.1 KB，未逼近 24 KB 上限；`doctor` 8 项 PASS。
+- **遗留 / 下一步**：两份使用文档仍待首个面向用户的任务产出；真实业务端到端流程未跑。
+
 ## 2026-12-15 | Agent: WorkBuddy | 配套文档改为开发同步编写规范
 - **改动摘要**：① `AGENTS.md` 第四节第 6 条由一句话改为硬规则：改动用户可见能力的任务卡必须把 `README.md` 或 `docs/小白操作手册.md` 写进 `whitelist` 并在同一任务内同步更新，不得集中补写；写明内容分工、触发与不触发情形、禁止项、当前业务功能为 0 时由首个面向用户的任务创建初始版本，校验由 S4 执行、暂不加脚本门禁；② `.ai/skills/verification-before-done/SKILL.md` 新增第 2.5 步配套文档核对，版本由 1.1 升至 1.2，`INDEX.md` 同步 S4 出口判据与变更记录；③ `context/DECISIONS.md` 追加 D-13；④ 上游技能 `cross-agent-doc-loop` 模板同步升 v1.1.2，模板决策账本追加 D-13。
 - **验证结果**：模板与项目的 `AGENTS.md`、S4 技能、`INDEX.md` 逐项 diff 同源；`AGENTS.md` 15.7 KB 未逼近 24 KB 上限；`doctor` 8 项 PASS；`context/CURRENT.md` 在 100 行以内。本改动为规范层，未新增或修改脚本门禁。

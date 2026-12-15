@@ -148,7 +148,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - `Update-ProjectMap` 通过 `<!-- MAP-TABLE-START -->` / `<!-- MAP-TABLE-END -->` 锚点局部更新表格，单元格统一单反斜杠转义竖线并压平换行。
 - **自动冲突分组**：`dispatch` 调用 `Get-ParallelGroups`，贪心分波。同波内白名单文件零重叠且无相互 `depends_on` 依赖，可并行；冲突或依赖未满足的排到后续波次。检测到循环依赖时整批串行并告警，不会死循环。
 - **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
-- **自动版本 tag**：`collect` 提交成功后调用 `New-VersionTag`，取主干最高 `vX.Y.Z` 的 patch 加一（当前基线 `v1.0.0`），只由 `main` 的合并动作产生，会话不自定版本。
+- **版本 tag（每次改动必递增）**：`collect` 提交成功后自动调用 `New-VersionTag`，取主干最高 `vX.Y.Z` 的 patch 加一；主会话直接提交到 `main` 的规范、文档、配置、脚本改动，提交后同样必须把 patch 加一打新 tag。版本号只认 `main` 一处，会话不自定版本，不同内容禁止复用同一版本号。
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
 - **垃圾回收**：`sync` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），主仓库不在 `main` 时整体跳过；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
 
