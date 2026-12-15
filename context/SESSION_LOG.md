@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-15 | Agent: WorkBuddy | 流程闭环加固（版本自动化闭环、派发门禁、契约技能、缺口回收）
+- **改动摘要**：① `orchestrate.ps1`：`collect` 合并前校验 `CURRENT.md` 版本行，合并提交内同步写入下一 tag 并打同号 tag，tag 失败报错退出且不打印 `[DONE]`；新增 `tag` 命令处理主会话直接提交后的版本补写与打 tag；`dispatch` 新增任务卡配置门禁（编号唯一、branch 匹配、whitelist 非空且禁通配、verify_cmd 非空、depends_on 全部已归档）、契约门禁（`02_SPEC.md` 无「待填写」且三节有内容）、循环依赖改 `BLOCKED`；② 新增 S3 技能 `freezing-spec`，阶段顺延 S1 到 S5，更新 `research-open-source`(1.2)、`writing-task-cards`(1.2)、`verification-before-done`(1.3)、`diagnosing-flow`(1.2) 与 `INDEX.md`(1.4)；③ `docs/02_SPEC.md` 模板改为依赖与许可清单；④ `AGENTS.md` 收尾增加缺口日志读取清空与 `tag` 命令使用，更新 `WORKFLOW_REF.md`、`PROJECT_MAP.md`、`ENV.md`、模板 `CURRENT.md`；⑤ 新增决策 D-16，上游技能升 `v1.2.0`。
+- **验证结果**：模板优先修改后在临时仓库端到端实测：`init-project.ps1` 部署 36 文件 + `doctor` 9 项 PASS（6 技能）；未冻结 SPEC 派发被 `[BLOCKED] 契约未冻结：docs/02_SPEC.md 仍含「待填写」占位` 拦截（退出码 1）；未归档依赖、通配白名单、空 `verify_cmd`、分支编号不匹配均被配置门禁拦截（退出码 1）；合法任务派发成功（沙盒 + 会话名 `T01-冒烟任务`）；模拟子会话完成后 `collect T01` 全流程通过（白名单/验收/归档/解锁 T02/`CURRENT.md` 自动写 `v1.0.1`/打 tag `v1.0.1`/清理沙盒与分支）；`doctor` 9 项 PASS；`tag` 命令两条路径（未预写版本生成 `chore(release)` 提交并打 tag、预写版本直接打 tag）与重复运行跳过均通过；`fix/*` 豁免契约与调研门禁通过。临时仓库与沙盒已清理。
+- **遗留 / 下一步**：两份使用文档仍待首个面向用户的任务产出；真实业务端到端流程未跑。
+
 ## 2026-12-15 | Agent: WorkBuddy | 上下文压缩恢复规程与 doctor 第 9 项版本号校验
 - **改动摘要**：① `orchestrate.ps1` 的 `doctor` 扩为 9 项，新增 `context/CURRENT.md` 写明的版本号必须等于主干最高 `vX.Y.Z` tag；无版本 tag 的新项目跳过并 PASS，缺版本行或版本不一致均 FAIL 并给出修复建议；`help` 与结束文案同步改为 9 项；② `AGENTS.md` 角色 A 唤醒第 1 步增加「压缩或重启恢复」：先 `sync`，重读 `CURRENT.md`、`SESSION_LOG.md` 最近 2 条、任务卡 `HANDOVER`，有分歧查 `DECISIONS.md`，命中阶段重读 `SKILL.md` 全文，禁止仅凭摘要动手；角色 B 状态声明同步一句；③ `CURRENT.md` 顶部写恢复入口并写明 `v1.0.9`；`WORKFLOW_REF.md`、模板 `ENV.md`、模板 `CURRENT.md` 同步 9 项与恢复入口；④ `diagnosing-flow` 升 `1.1` 并补两条 doctor 第 9 项对照，`INDEX.md` 升 `1.3`；上游技能 `cross-agent-doc-loop` 升 `v1.1.4`；⑤ 决策账本追加 D-15。
 - **验证结果**：项目内三向实测：版本不一致时 `[FAIL] context/CURRENT.md 版本号(v1.0.9)与主干 tag(v1.0.8) 一致`、退出码 1；临时改回 `v1.0.8` 后 9 项全 PASS、退出码 0；缺版本行时 `[FAIL] context/CURRENT.md 写明版本号且与主干 tag v1.0.8 一致`、退出码 1。无 tag 临时仓库（`_doc9-smoke`，已清理）9 项全 PASS，第 9 项输出「尚无版本 tag，首次发布前跳过」、退出码 0。模板与项目的 `AGENTS.md`、`WORKFLOW_REF.md`、`orchestrate.ps1`、`INDEX.md`、`diagnosing-flow` 逐项 diff 同源，脚本 BOM 与语法校验通过。

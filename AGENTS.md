@@ -45,7 +45,8 @@
 1. 刷新 `context/CURRENT.md`（≤100 行，对齐 5 段式热状态），写明最新版本 tag。
 2. 在 `context/SESSION_LOG.md` 顶部追加本次开发/排障摘要。
 3. 有新架构决定、坑点或环境变更时，更新 `context/DECISIONS.md` 或 `context/ENV.md`。
-4. 按第四节第 3 条打新版本 tag：`collect` 已自动打 tag 时核对即可；主会话直接提交到 `main` 的改动，提交成功后读取主干最高 tag 并把 patch 加一打新 tag，未打 tag 不得宣布改动完成。
+4. 读取 `.ai/logs/skill-gap.log`：有新增缺口记录时，逐条转入 `.ai/skills/INDEX.md` 第六节缺口表或直接补成技能，然后清空该文件（保留空文件本身），禁止让缺口记录只写不读。
+5. 按第四节第 3 条打新版本 tag：`collect` 会自动更新 `context/CURRENT.md` 版本号并打 tag，核对即可；主会话直接提交到 `main` 的改动，在提交成功后运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 tag`，由脚本补写 `CURRENT.md` 版本号并打新 tag，未打 tag 不得宣布改动完成。
 
 #### 3. 本地垃圾回收（防磁盘与内存膨胀）
 - **自动回收**：`sync` 每次巡检结束自动清理超过保留期（默认 7 天）的本地垃圾，不产生 Git 提交。
@@ -58,7 +59,7 @@
 - **M / L 级需求**（四步串行，前一步未冻结禁止进入下一步）：
   1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：每轮提 3 到 4 个带 `[A 推荐 / B 备选 / C 自定义]` 的问题，敲定输入输出、异常兜底、Out of Scope 与 MVE，获确认后写入 `01_INTENT.md`。执行标准见 [.ai/skills/grillme/SKILL.md](.ai/skills/grillme/SKILL.md)。
   2. **开源调研与取舍 (`docs/03_RESEARCH.md`)**：先把需求涉及的能力分成「业务核心自研 / 非业务通用必须复用 / 边界模糊薄适配」三类，非业务部分必须调研 2 到 3 个候选（含至少 1 个官方或事实标准），按 8 维打分并给出取舍结论与 Plan B，冻结为 `RC-xx`。先查 `docs/PROJECT_MAP.md` 已登记能力，能复用已有依赖的不许重复引入。执行标准见 [.ai/skills/research-open-source/SKILL.md](.ai/skills/research-open-source/SKILL.md)。
-  3. **契约冻结 (`docs/02_SPEC.md`)**：基于 `01_INTENT` 与 `03_RESEARCH` 的结论冻结数据模型、函数签名、错误码与依赖清单，获用户确认后提交。
+  3. **契约冻结 (`docs/02_SPEC.md`)**：基于 `01_INTENT` 与 `03_RESEARCH` 的结论冻结数据模型、函数签名、错误码与依赖清单，获用户确认后提交。执行标准见 [.ai/skills/freezing-spec/SKILL.md](.ai/skills/freezing-spec/SKILL.md)。
   4. **并发波次拆解 (`docs/tasks/Txx-*.md`)**：按 [.ai/skills/writing-task-cards/SKILL.md](.ai/skills/writing-task-cards/SKILL.md) 与 [docs/WORKFLOW_REF.md](docs/WORKFLOW_REF.md) 模板拆成 `whitelist` 零重叠任务卡（无依赖设 `READY`，有前置设 `WAITING` + `depends_on`，`research_id` 指向已冻结的 `RC-xx`），提交到 `main` 后执行 `dispatch`。
 - **2 文件以内小 Bug**：可跳过第 1、2、3 步，直接按极简任务卡（`branch: fix/Txx-slug`）走 `dispatch` → `collect` 门禁合回 `main`（严禁跳过门禁强行合并）。
 
@@ -98,7 +99,7 @@
 - 问题根因：两任务都从 v1 起步，各自做完都以为自己是 v2，合并时认不出对方的版本，互相覆盖或重复。
 - 铁律：版本号只认 `main` 主干一处，任何会话严禁自行指定版本号或 git tag。
 - **每次改动落 `main` 都必须打新版本 tag**：无论通过 `collect` 自动合并，还是主会话直接提交的规范、文档、配置、脚本调整，只要在 `main` 上产生新提交，就取主干最高 `vX.Y.Z` 的 patch 加一打 tag（`v1.0.1`、`v1.0.2`…），并在 `context/CURRENT.md` 写明当前版本。严禁多个不同内容复用同一个版本号；新提交未打 tag 视为未收尾。
-- 采用 git tag，`v1.0.0` 起步；`collect` 合并成功后由脚本自动递增打 tag，会话全程不碰版本；主会话直接提交后按上一条自行执行 `git tag -a <新版本>`。
+- 采用 git tag，`v1.0.0` 起步；`collect` 合并成功后由脚本自动更新 `CURRENT.md` 版本号并打 tag，主会话直接提交后运行 `orchestrate.ps1 tag` 自动补写并打 tag，会话全程不手改其他文件中的版本号。禁止在没有新 tag 的情况下宣布完成。
 - 四层兜底：① 独立沙盒隔离文件；② 白名单零重叠；③ 开工先 `sync` 读共享总线；④ 合并过六道门禁。
 
 ### 4. 自动合并
@@ -146,11 +147,12 @@
 | :---: | :--- | :--- |
 | S1 | `grillme` | M / L 级需求启动，需要把模糊想法拷问清楚 |
 | S2 | `research-open-source` | 用户提出新需求，或需要引入任何非业务能力 |
-| S3 | `writing-task-cards` | 契约冻结后拆 `Txx` 任务卡 |
-| S4 | `verification-before-done` | 宣布完成前、执行 `collect` 前 |
+| S3 | `freezing-spec` | 调研结论已冻结，需要把接口契约写入 `docs/02_SPEC.md` |
+| S4 | `writing-task-cards` | 契约冻结后拆 `Txx` 任务卡 |
+| S5 | `verification-before-done` | 宣布完成前、执行 `collect` 前 |
 | S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、发现跳步 |
 
-规则：触发条件命中必须完整读该技能全文；按 `stage` 顺序接力，前一步产物写入文档后才进下一步；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口；新增技能必须写 `name`、`description`（触发条件）、`stage`、`version`、`next` 并登记索引。
+规则：触发条件命中必须完整读该技能全文；按 `stage` 顺序接力，前一步产物写入文档后才进下一步；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口，主会话每次收尾读取并转入索引缺口表后清空；新增技能必须写 `name`、`description`（触发条件）、`stage`、`version`、`next` 并登记索引。
 
 ---
 

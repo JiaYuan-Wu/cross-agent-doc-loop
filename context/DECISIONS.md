@@ -97,3 +97,12 @@
 - **结论**：上下文压缩或新会话重启后，禁止仅凭摘要继续动手；必须按「`sync` → `CURRENT.md` → `SESSION_LOG.md` 最近 2 条 → 当前任务卡 `HANDOVER` → 有分歧查 `DECISIONS.md` → 命中阶段重读 `SKILL.md` 全文」的顺序恢复。同时 `doctor` 增加第 9 项：`context/CURRENT.md` 写明的版本号必须等于主干最高 `vX.Y.Z` tag；尚无 tag 的新项目跳过该项并 PASS。
 - **原因**：压缩会丢失临时推理、文件细节和口头约定，摘要可能失真或沿用过期热状态；只靠规范提醒容易跳过重读。把版本号与主干 tag 的一致性做成脚本检查，可以直接发现 `CURRENT.md` 过期或漏打 tag。
 - **边界**：doctor 只读，不修复文件；无 `vX.Y.Z` tag 时跳过第 9 项，保证 `init-project.ps1` 新建项目开箱即可通过体检。
+
+## D-16：流程闭环加固（版本自动化闭环、依赖与配置门禁、契约冻结技能、缺口回收）
+- **结论**：
+  1. `collect` 在合并提交内同提交更新 `context/CURRENT.md` 版本行并打同号 tag，tag 失败即报错退出且禁止打印 `[DONE]`；新增 `orchestrate.ps1 tag` 供主会话直接提交后补写 `CURRENT.md` 并打 tag，消除「打 tag 后 CURRENT 过期、改完 CURRENT 又产生未打 tag 提交」的互锁。
+  2. `dispatch` 新增任务卡配置门禁（编号唯一、branch 匹配、whitelist 非空且禁通配、verify_cmd 非空、depends_on 全部已归档）、契约门禁（非 `fix/*` 要求 `02_SPEC.md` 无「待填写」且三节有内容）；`Get-ParallelGroups` 遇到循环依赖直接 `BLOCKED`，不再降级并行。
+  3. 新增 S3 技能 `freezing-spec` 填补契约冻结阶段，阶段顺延为 S1 到 S5；`02_SPEC.md` 模板删除与 `03_RESEARCH.md` 重复的调研对比段，改为依赖与许可清单。
+  4. 主会话收尾必须读取 `.ai/logs/skill-gap.log`，转入 `INDEX.md` 缺口表或补技能后清空，缺口记录不再只写不读。
+- **原因**：collect 打 tag 不更新 CURRENT 与 doctor 第 9 项形成死循环；依赖未满足或成环时原逻辑把整批当同组派发，实际并行执行且与文案矛盾；契约冻结是唯一没有可执行标准与门禁的阶段；缺口日志只写不读等于没记。
+- **边界**：`fix/*` 快速通道豁免契约与调研门禁，但仍受配置门禁约束；doctor 仍为 9 项，未新增体检项；模板内禁止写具体项目绝对路径。

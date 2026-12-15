@@ -2,8 +2,8 @@
 name: research-open-source
 description: "用户提出新业务需求，或本次实现需要引入任何非业务核心能力（工具类、协议、算法、集成、脚手架、监控、序列化、鉴权、调度等）时必须使用。在写代码、拆任务卡、冻结契约之前先跑完本技能。"
 stage: 2
-version: "1.1"
-next: writing-task-cards
+version: "1.2"
+next: freezing-spec
 ---
 
 # 开源调研与取舍（Research）
@@ -99,6 +99,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\research-p
 4. **Plan B**：首选方案半年内失维时换谁，以及切换代价。
 
 被否掉的候选必须写一句「否掉的具体原因」，不许留空，也不许只说「不合适」。
+
+调研结论冻结后，必须进入 `freezing-spec` 技能把结论落成 `docs/02_SPEC.md` 契约，再拆任务卡。
 
 ## 六、硬禁项
 

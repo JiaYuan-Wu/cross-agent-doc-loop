@@ -10,7 +10,7 @@
 | `AGENTS.md` / 多端入口指针 | 全局工程宪法与多 Agent 统一入口（国际+国内主流：`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`） | 已建立 |
 | `context/` | 跨 Agent 实时上下文（`CURRENT.md`、`DECISIONS.md`、`SESSION_LOG.md`、`ENV.md`） | 已建立 |
 | `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检一体化引擎 | 已建立 |
-| `.ai/skills/` | 流程技能库（按需加载层）：`INDEX.md` 索引 + 5 个 `SKILL.md`（`grillme`、`research-open-source`、`writing-task-cards`、`verification-before-done`、`diagnosing-flow`），按 S1 到 S4 接力，S0 为横切诊断 | 已建立 |
+| `.ai/skills/` | 流程技能库（按需加载层）：`INDEX.md` 索引 + 6 个 `SKILL.md`（`grillme`、`research-open-source`、`freezing-spec`、`writing-task-cards`、`verification-before-done`、`diagnosing-flow`），按 S1 到 S5 接力，S0 为横切诊断 | 已建立 |
 | `.ai/scripts/research-probe.ps1` | 调研证据采集器，一次拉全候选仓库的 Star、License、最近提交与归档状态，输出可粘贴的横排对比表 | 已建立 |
 | `.ai/hooks/pre-commit` | 防止向 `main` 直接提交业务代码与密钥文件 | 已建立 |
 | `.ai/logs/` | 并发子会话运行日志与技能缺口记录，已加入 `.gitignore`；`sync` 自动回收超过 7 天的日志与备份，`skill-gap.log` 永久保留 | 自动维护 |

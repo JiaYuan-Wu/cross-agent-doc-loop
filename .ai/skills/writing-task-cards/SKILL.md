@@ -1,8 +1,8 @@
 ---
 name: writing-task-cards
 description: "契约冻结（docs/02_SPEC.md）完成、需要把需求拆成可并行执行的 Txx 任务卡时必须使用。拆卡粒度、白名单划分、依赖声明全部按本技能执行。"
-stage: 3
-version: "1.1"
+stage: 4
+version: "1.2"
 next: verification-before-done
 ---
 
@@ -43,7 +43,7 @@ next: verification-before-done
 
 1. 无前置：`depends_on: []` 且 `status: READY`。
 2. 有前置：`depends_on: ["T01"]` 且 `status: WAITING`，前序归档后由脚本自动解锁。
-3. 禁止循环依赖。`dispatch` 检测到环会整批降级为串行并告警。
+3. 禁止循环依赖。`dispatch` 会把未归档前置依赖与循环依赖直接判为 `BLOCKED`，不会降级并行，也不允许「先跑起来再说」。
 4. 依赖只写任务编号，不写文件或函数名。
 
 ## 五、必填字段（缺一即不可派发）
@@ -59,6 +59,8 @@ next: verification-before-done
 | `TC-01` 到 `TC-03` | 分别覆盖正常主路径、边界空值、异常容错 |
 
 `research_id` 由 `dispatch` 硬校验：填了编号但在调研报告里找不到，派发直接拦截。这条是防止「跳过调研直接开干」的物理闸门。
+
+`dispatch` 还会做任务卡配置门禁：`task_id` 唯一且格式为 `T<数字>`、`branch` 与任务编号匹配、`whitelist` 非空且不含通配或目录、`verify_cmd` 非空、`depends_on` 全部已归档；非 `fix/*` 任务还要求 `02_SPEC.md` 已冻结。任一不满足整批 `BLOCKED`。
 
 ## 六、硬禁项
 
