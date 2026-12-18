@@ -13,6 +13,8 @@
 | `context/ENV.md` | 是 | 本机工具链与高频命令速查 | 主会话 |
 | `docs/WORKFLOW_REF.md` | 是 | 按需读取手册：标准任务单模板、命令表、`fix/*` 规则与调研速查 | 主会话 |
 | `docs/03_RESEARCH.md` | 是 | 开源调研冻结区，按 `RC-xx` 记录 2 到 3 个候选的 8 维对比与取舍结论；`dispatch` 硬门禁的数据源 | 主会话 |
+| `README.md`、`docs/小白操作手册.md` | 是 | 面向用户的共享汇总文档，自动标记区块由 `collect` 从 `docs/user-docs/*.md` 汇总；禁止写进任务白名单 | `collect` 自动汇总 / 主会话 |
+| `docs/user-docs/*.md` | 是 | 用户可见功能的任务专属文档分片（一级标题 + `## README 摘要` + `## 小白操作手册`） | 子任务 |
 | `.ai/skills/` | 是 | 流程技能库：`INDEX.md` 索引 + 6 个 `SKILL.md`（S1 grillme / S2 research-open-source / S3 freezing-spec / S4 writing-task-cards / S5 verification-before-done / S0 diagnosing-flow），按阶段接力 | 主会话 |
 | `.ai/scripts/research-probe.ps1` | 是 | 调研证据采集器，一次拉全候选仓库的 Star、License、最近提交与归档状态，输出可粘贴的横排对比表 | 主会话 |
 | `docs/01_INTENT.md` ~ `04_REVIEW.md`、`PROJECT_MAP.md`、`tasks/`、`archive/` | 是 | 需求、冻结契约、模块地图与任务卡流转总线 | 主会话 / `collect` |
@@ -39,7 +41,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 - **`dispatch` 前置门禁（任一不满足整批拒绝，退出码 `1`）**：
   1. 主仓库必须在 `main` 且 `git status --porcelain` 为空。
-  2. **任务卡配置门禁**：`docs/tasks/` 中 READY 卡必须 `task_id` 唯一且为 `T<数字>`、`branch` 与编号匹配、`whitelist` 非空且无通配或目录、`verify_cmd` 非空、`depends_on` 全部已归档；未归档依赖提示改 `WAITING`。
+  2. **任务卡配置门禁**：`docs/tasks/` 中 READY 卡必须 `task_id` 唯一且为 `T<数字>`、`branch` 与编号匹配、`whitelist` 非空且无通配或目录、`whitelist` 不含共享汇总文档 `README.md` 与 `docs/小白操作手册.md`、`verify_cmd` 非空、`user_doc` 必填（用户可见改动填 `docs/user-docs/<slug>.md` 且必须已写入 `whitelist`，纯内部改动填 `N/A`）、`depends_on` 全部已归档；未归档依赖提示改 `WAITING`。
   3. **契约门禁**：非 `fix/*` 任务的 `docs/02_SPEC.md` 不得含「待填写」，且「冻结的数据模型」「冻结的接口签名」「错误码约定」三节存在有内容。
   4. **调研门禁**：非 `fix/*` 分支的任务，`research_id` 必须命中 `docs/03_RESEARCH.md` 的课题；`"N/A"` 表示纯业务逻辑，留空仅限 `fix/*`。命中后还会做结构校验：候选 2 到 3 个、表必须横排、含「**选用：**」，`- **调研深度**：S` 豁免候选数量校验。
   5. 通过后按白名单重叠与 `depends_on` 贪心分波，同波并行建沙盒；循环依赖或分波超过上限直接 `BLOCKED`，不会降级并行。
@@ -48,9 +50,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   1. **门禁 0**：主仓库必须在 `main` 且 `git status --porcelain` 为空。
   2. **门禁 1**：沙盒 Worktree 必须无未提交改动。
   3. **门禁 2**：`HANDOVER` JSON 合法、`status == READY_FOR_MERGE`、`mve_passed == true`、`branch` 非空。
-  4. **门禁 3（`[1/6]`）**：校验沙盒当前分支与任务卡一致，物理核对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 全在 `TASK-CONFIG.whitelist` 内（配置取自 `main` 冻结卡，防篡改）。
+  4. **门禁 3（`[1/6]`）**：校验沙盒当前分支与任务卡一致，物理核对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 全在 `TASK-CONFIG.whitelist` 内（配置取自 `main` 冻结卡，防篡改）；白名单含 `README.md` 或 `docs/小白操作手册.md` 直接拒绝合并；`user_doc` 非 `"N/A"` 时合并前校验分片路径规范、已入白名单、沙盒分片含一级标题与 `## README 摘要`、`## 小白操作手册` 两节且非空、现存分片均可解析、两份共享文档含自动汇总标记。
   5. **门禁 4（`[2/6]`）**：脚本在沙盒内亲自重跑 `verify_cmd`，退出码非 0 立即拦截。
-  6. **Squash + 冒烟 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md` → 追加 `context/SESSION_LOG.md` → 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → 卸 Junction 删沙盒删分支 → 重跑 `sync -NoAutoMerge`。
+  6. **Squash + 冒烟 + 自动汇总 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **扫描 `docs/user-docs/*.md` 重写 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块** → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md` → 追加 `context/SESSION_LOG.md` → 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → 卸 Junction 删沙盒删分支 → 重跑 `sync -NoAutoMerge`。
 
 - **自动合并与版本号单一来源**：`sync` 巡检发现 `READY_FOR_MERGE` 且主仓库在 `main` 并干净时，自动逐个 `collect`；`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge` 阻断递归。版本号只认 `main` 主干最高 `vX.Y.Z`，每次落 `main` 的提交都必须把 patch 加一打新 tag，会话严禁自行指定版本；`collect` 在同提交内同步写 `CURRENT.md` 并打 tag，主会话直接提交后运行 `orchestrate.ps1 tag` 自动补写并打 tag；`doctor` 第 9 项校验 `CURRENT.md` 与主干最高 tag 一致。
 
@@ -73,8 +75,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | S1 | `grillme` | 用户提出 M / L 级需求 | `01_INTENT.md` 四要素有明确答案且用户确认，无「待定」残留 |
 | S2 | `research-open-source` | S1 出口达成 | `03_RESEARCH.md` 每个课题含 2 到 3 个候选、8 维对比、版本号、取舍结论与 Plan B |
 | S3 | `freezing-spec` | S2 出口达成 | `02_SPEC.md` 无「待填写」，数据模型、接口签名、错误码三节有可执行内容并获用户确认 |
-| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 白名单零重叠、`research_id` 可命中、依赖已归档、`verify_cmd` 可独立跑通 |
-| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、配套文档已同步、`git status` 无副产物 |
+| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 白名单零重叠且不含共享汇总文档、`user_doc` 规范且分片写入白名单、`research_id` 可命中、依赖已归档、`verify_cmd` 可独立跑通 |
+| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物 |
 | S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位到具体根因并给出可执行修复命令 |
 
 加载规则：
@@ -107,7 +109,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\research-p
 ## 5. `pre-commit` 钩子行为
 
 - 所有分支拦截新增/修改 `.env`、`*.key`、`*.pem`、`credentials.json` 等密钥文件（清理删除放行；`.env.test`、`.env.example` 放行）。
-- `main` 分支仅放行：`docs/*`、`context/*`、`.ai/*`、`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/*`、`.trae/rules/*`、`.lingma/rules/*`、`.comate/rules/*`、`.dsh/rules/*`、`.gitignore`、`.gitattributes`，以及通过 `collect` 授权的白名单业务文件。
+- `main` 分支仅放行：`docs/*`、`context/*`、`.ai/*`、`AGENTS.md`、`README.md`、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/*`、`.trae/rules/*`、`.lingma/rules/*`、`.comate/rules/*`、`.dsh/rules/*`、`.gitignore`、`.gitattributes`，以及通过 `collect` 授权的白名单业务文件。
 - **软提醒机制**：在 `main` 提交 `docs/*` 或 Squash 合并业务代码时，若暂存区未包含 `context/CURRENT.md`，输出黄色 `[pre-commit 提醒]`（不拦截提交），提醒收尾前刷新热状态。
 
 ## 6. 5 段式大白话汇报模板（主会话范例）

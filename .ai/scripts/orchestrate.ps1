@@ -514,6 +514,118 @@ function Update-SessionLog {
     Write-Host "  [CONTEXT] 已自动追加交接流水账: context/SESSION_LOG.md" -ForegroundColor DarkCyan
 }
 
+# ---------------- 用户文档分片：任务专属分片 + collect 自动汇总到 README / 小白操作手册 ----------------
+# 共享汇总文档禁止写进任务白名单；任务只写自己的功能分片，collect 串行汇总，避免并行任务互相冲突。
+function Get-TaskUserDoc {
+    param($Doc)
+    if ($null -eq $Doc -or $null -eq $Doc.config) { return "" }
+    $prop = $Doc.config.PSObject.Properties["user_doc"]
+    if ($null -eq $prop) { return "" }
+    $val = "$($prop.Value)".Trim()
+    if ([string]::IsNullOrWhiteSpace($val) -or ($val -ieq "N/A")) { return "N/A" }
+    return ($val -replace '\\', '/')
+}
+
+function Test-UserDocPathValid {
+    param([string]$PathValue)
+    return ($PathValue -match '^docs/user-docs/[a-z0-9][a-z0-9-]*\.md$')
+}
+
+# 分片格式校验：一级标题 + 「## README 摘要」+ 「## 小白操作手册」，三处均非空
+function Test-UserDocFragment {
+    param([string]$Path)
+    $res = @{ Ok = $false; Reason = ""; Title = ""; Readme = ""; Guide = "" }
+    if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path)) {
+        $res.Reason = "文件不存在"
+        return $res
+    }
+    $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8
+    $titleMatch = [regex]::Match($raw, '(?m)^#\s+(.+?)\s*$')
+    if (-not $titleMatch.Success -or [string]::IsNullOrWhiteSpace($titleMatch.Groups[1].Value)) {
+        $res.Reason = "缺少一级标题（如「# 登录命令」）"
+        return $res
+    }
+    $readmeMatch = [regex]::Match($raw, '(?ms)^##\s+README\s*摘要\s*$(.*?)(?=^##\s+|\z)')
+    if (-not $readmeMatch.Success) {
+        $res.Reason = "缺少「## README 摘要」章节"
+        return $res
+    }
+    $guideMatch = [regex]::Match($raw, '(?ms)^##\s+小白操作手册\s*$(.*?)(?=^##\s+|\z)')
+    if (-not $guideMatch.Success) {
+        $res.Reason = "缺少「## 小白操作手册」章节"
+        return $res
+    }
+    $readmeBody = $readmeMatch.Groups[1].Value.Trim()
+    $guideBody = $guideMatch.Groups[1].Value.Trim()
+    if ([string]::IsNullOrWhiteSpace($readmeBody)) {
+        $res.Reason = "「## README 摘要」内容为空"
+        return $res
+    }
+    if ([string]::IsNullOrWhiteSpace($guideBody)) {
+        $res.Reason = "「## 小白操作手册」内容为空"
+        return $res
+    }
+    $res.Ok = $true
+    $res.Title = $titleMatch.Groups[1].Value.Trim()
+    $res.Readme = $readmeBody
+    $res.Guide = $guideBody
+    return $res
+}
+
+# 汇总 docs/user-docs/*.md 分片到 README.md 与 docs/小白操作手册.md 的自动标记区块
+function Update-UserDocs {
+    param($Doc)
+    $utf8NoBom = New-Object Text.UTF8Encoding($false)
+    $userDocsDir = Join-Path $RepoRoot "docs\user-docs"
+    $readmePath  = Join-Path $RepoRoot "README.md"
+    $guidePath   = Join-Path $RepoRoot "docs\小白操作手册.md"
+    if (-not (Test-Path -LiteralPath $readmePath) -or -not (Test-Path -LiteralPath $guidePath)) {
+        Write-Host "[ERROR] 缺少 README.md 或 docs/小白操作手册.md，无法汇总用户文档。" -ForegroundColor Red
+        return $false
+    }
+    $fragments = @()
+    if (Test-Path -LiteralPath $userDocsDir) {
+        $fragments = @(Get-ChildItem -LiteralPath $userDocsDir -Filter "*.md" -File | Sort-Object Name)
+    }
+    $readmeItems = @()
+    $guideItems = @()
+    foreach ($f in $fragments) {
+        $chk = Test-UserDocFragment -Path $f.FullName
+        if (-not $chk.Ok) {
+            Write-Host "[ERROR] 用户文档分片不合格：docs/user-docs/$($f.Name)（$($chk.Reason)）" -ForegroundColor Red
+            return $false
+        }
+        $rel = "docs/user-docs/$($f.Name)"
+        $readmeItems += "### $($chk.Title)`n`n$($chk.Readme)`n`n详见 [$rel]($rel)。"
+        $guideItems += "### $($chk.Title)`n`n$($chk.Guide)"
+    }
+    $readmeInner = if ($readmeItems.Count -gt 0) { $readmeItems -join "`n`n" } else { "（暂无用户功能）" }
+    $guideInner  = if ($guideItems.Count -gt 0) { $guideItems -join "`n`n" } else { "（暂无用户功能）" }
+
+    $readmePattern = '(?s)<!-- AUTO-USER-DOCS-README-START -->.*?<!-- AUTO-USER-DOCS-README-END -->'
+    $readmeRaw = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
+    if ($readmeRaw -notmatch $readmePattern) {
+        Write-Host "[ERROR] README.md 缺少自动汇总标记区块（AUTO-USER-DOCS-README-START / END）。" -ForegroundColor Red
+        return $false
+    }
+    $newReadmeBlock = "<!-- AUTO-USER-DOCS-README-START -->`n$readmeInner`n<!-- AUTO-USER-DOCS-README-END -->"
+    $updatedReadme = [regex]::Replace($readmeRaw, $readmePattern, { param($m) $newReadmeBlock })
+    [IO.File]::WriteAllText($readmePath, $updatedReadme, $utf8NoBom)
+
+    $guidePattern = '(?s)<!-- AUTO-USER-DOCS-GUIDE-START -->.*?<!-- AUTO-USER-DOCS-GUIDE-END -->'
+    $guideRaw = Get-Content -LiteralPath $guidePath -Raw -Encoding UTF8
+    if ($guideRaw -notmatch $guidePattern) {
+        Write-Host "[ERROR] docs/小白操作手册.md 缺少自动汇总标记区块（AUTO-USER-DOCS-GUIDE-START / END）。" -ForegroundColor Red
+        return $false
+    }
+    $newGuideBlock = "<!-- AUTO-USER-DOCS-GUIDE-START -->`n$guideInner`n<!-- AUTO-USER-DOCS-GUIDE-END -->"
+    $updatedGuide = [regex]::Replace($guideRaw, $guidePattern, { param($m) $newGuideBlock })
+    [IO.File]::WriteAllText($guidePath, $updatedGuide, $utf8NoBom)
+
+    Write-Host "  [USERDOC] 已汇总 $($fragments.Count) 篇用户文档分片到 README.md 与 docs/小白操作手册.md" -ForegroundColor DarkCyan
+    return $true
+}
+
 # ---------------- 垃圾回收：日志/备份/孤儿沙盒/孤立分支/构建缓存 ----------------
 # 设计原则：只回收「可再生成」或「已合并且任务已归档」的本地文件；默认预览，-Apply 才删除。
 # 活跃任务（READY/WAITING/RUNNING/READY_FOR_MERGE/BLOCKED）的沙盒与分支永不回收。
@@ -952,6 +1064,27 @@ switch ($Command) {
                     if ($ws -match '\*' -or $ws.EndsWith('/') -or $ws.EndsWith('\')) {
                         $cardGaps += "[$idKey] whitelist 禁止通配或目录: '$ws'，必须写精确文件路径"
                     }
+                    $wsNorm = ((($ws -replace '\\', '/') -replace '^\./', '')).ToLower()
+                    if ($wsNorm -eq "readme.md" -or $wsNorm -eq "docs/小白操作手册.md") {
+                        $cardGaps += "[$idKey] whitelist 禁止包含共享汇总文档 '$ws'；用户可见改动请改为在 docs/user-docs/ 新建功能分片，由 collect 自动汇总"
+                    }
+                }
+                # user_doc 必填：用户可见改动填 docs/user-docs/<slug>.md 分片，纯内部改动填 N/A
+                $udVal = Get-TaskUserDoc -Doc $doc
+                if ([string]::IsNullOrWhiteSpace($udVal)) {
+                    $cardGaps += "[$idKey] 缺少 user_doc 字段：用户可见改动填 docs/user-docs/<slug>.md，纯内部改动填 N/A"
+                } elseif ($udVal -ne "N/A") {
+                    if (-not (Test-UserDocPathValid -PathValue $udVal)) {
+                        $cardGaps += "[$idKey] user_doc 路径不合规: '$udVal'（应为 docs/user-docs/ 下的小写字母、数字、连字符组成的 .md 文件）"
+                    } else {
+                        $wlNorm = @()
+                        foreach ($w in $wl) {
+                            $wlNorm += ((("$w".Trim()) -replace '\\', '/') -replace '^\./', '').ToLower()
+                        }
+                        if (-not ($wlNorm -contains $udVal.ToLower())) {
+                            $cardGaps += "[$idKey] user_doc '$udVal' 未写入 whitelist，子会话将无法创建或修改该分片"
+                        }
+                    }
                 }
                 $vc = "$($doc.config.verify_cmd)".Trim()
                 if ([string]::IsNullOrWhiteSpace($vc)) {
@@ -1292,6 +1425,10 @@ $($rows -join "`n")
             foreach ($w in $doc.config.whitelist) {
                 $norm = ($w.ToString() -replace '\\', '/') -replace '^\./', ''
                 $norm = $norm.ToLower()
+                if ($norm -eq "readme.md" -or $norm -eq "docs/小白操作手册.md") {
+                    Write-Host "[BLOCKED] 任务白名单包含共享汇总文档 '$w'，collect 拒绝合并！请改用 docs/user-docs/ 下的功能分片，由 collect 自动汇总。" -ForegroundColor Red
+                    exit 1
+                }
                 [void]$allowed.Add($norm)
             }
         }
@@ -1327,6 +1464,64 @@ $($rows -join "`n")
                 Pop-Location
             }
             Write-Host "  [PASS] 验收命令实测 100% 通过！" -ForegroundColor Green
+        }
+
+        # 用户文档分片预检：合并前校验路径、分片格式、现存分片与汇总标记，避免合并后失败留下脏现场
+        $userDocRel = Get-TaskUserDoc -Doc $doc
+        $hasUserDocFragment = ($userDocRel -ne "N/A" -and -not [string]::IsNullOrWhiteSpace($userDocRel))
+        $wlNorm = @()
+        if ($doc.config -and $doc.config.whitelist) {
+            foreach ($w in @($doc.config.whitelist)) {
+                $wlNorm += ((("$w".Trim()) -replace '\\', '/') -replace '^\./', '').ToLower()
+            }
+        }
+        $wlHasUserDoc = (@($wlNorm | Where-Object { $_ -like "docs/user-docs/*" }).Count -gt 0)
+        if (-not $hasUserDocFragment -and $wlHasUserDoc) {
+            Write-Host "[BLOCKED] 白名单包含 docs/user-docs/ 分片但 TASK-CONFIG 未填写 user_doc，拒绝合并！" -ForegroundColor Red
+            exit 1
+        }
+        if ($hasUserDocFragment) {
+            if (-not (Test-UserDocPathValid -PathValue $userDocRel)) {
+                Write-Host "[BLOCKED] user_doc 路径不合规: '$userDocRel'（应为 docs/user-docs/ 下的小写字母、数字、连字符组成的 .md 文件），拒绝合并！" -ForegroundColor Red
+                exit 1
+            }
+            if (-not ($wlNorm -contains $userDocRel.ToLower())) {
+                Write-Host "[BLOCKED] user_doc '$userDocRel' 未写入 whitelist，拒绝合并！" -ForegroundColor Red
+                exit 1
+            }
+            $wtFragmentPath = Join-Path $wtPath ($userDocRel -replace '/', '\')
+            $fragCheck = Test-UserDocFragment -Path $wtFragmentPath
+            if (-not $fragCheck.Ok) {
+                Write-Host "[BLOCKED] 用户文档分片不合格：$userDocRel（$($fragCheck.Reason)），拒绝合并！" -ForegroundColor Red
+                exit 1
+            }
+            $mainUserDocsDir = Join-Path $RepoRoot "docs\user-docs"
+            if (Test-Path -LiteralPath $mainUserDocsDir) {
+                foreach ($ef in @(Get-ChildItem -LiteralPath $mainUserDocsDir -Filter "*.md" -File)) {
+                    $existingCheck = Test-UserDocFragment -Path $ef.FullName
+                    if (-not $existingCheck.Ok) {
+                        Write-Host "[BLOCKED] 现存用户文档分片不合格：docs/user-docs/$($ef.Name)（$($existingCheck.Reason)），请先修复再合并。" -ForegroundColor Red
+                        exit 1
+                    }
+                }
+            }
+            $readmePre = Join-Path $RepoRoot "README.md"
+            $guidePre = Join-Path $RepoRoot "docs\小白操作手册.md"
+            if (-not (Test-Path -LiteralPath $readmePre) -or -not (Test-Path -LiteralPath $guidePre)) {
+                Write-Host "[BLOCKED] 缺少 README.md 或 docs/小白操作手册.md，无法自动汇总用户文档，拒绝合并！" -ForegroundColor Red
+                exit 1
+            }
+            $readmePreRaw = Get-Content -LiteralPath $readmePre -Raw -Encoding UTF8
+            $guidePreRaw = Get-Content -LiteralPath $guidePre -Raw -Encoding UTF8
+            if ($readmePreRaw -notmatch '(?s)<!-- AUTO-USER-DOCS-README-START -->.*?<!-- AUTO-USER-DOCS-README-END -->') {
+                Write-Host "[BLOCKED] README.md 缺少自动汇总标记区块（AUTO-USER-DOCS-README-START / END），拒绝合并！" -ForegroundColor Red
+                exit 1
+            }
+            if ($guidePreRaw -notmatch '(?s)<!-- AUTO-USER-DOCS-GUIDE-START -->.*?<!-- AUTO-USER-DOCS-GUIDE-END -->') {
+                Write-Host "[BLOCKED] docs/小白操作手册.md 缺少自动汇总标记区块（AUTO-USER-DOCS-GUIDE-START / END），拒绝合并！" -ForegroundColor Red
+                exit 1
+            }
+            Write-Host "  [PASS] 用户文档分片预检通过：$userDocRel" -ForegroundColor Green
         }
 
         # 版本闭环预检：先算出下一个 tag 并确认 CURRENT.md 具备可更新的版本行，避免合并后再失败
@@ -1374,6 +1569,14 @@ $($rows -join "`n")
             Remove-Item -Path $mergedTaskFile -Force
         }
 
+        if ($hasUserDocFragment) {
+            $userDocUpdated = Update-UserDocs -Doc $doc
+            if (-not $userDocUpdated) {
+                Write-Host "[ERROR] 用户文档自动汇总失败，已中止提交，请修复后重试。" -ForegroundColor Red
+                exit 1
+            }
+        }
+
         Update-ProjectMap -Doc $doc
         Update-SessionLog -Doc $doc
         $unlocked = Unlock-DependentTasks
@@ -1391,6 +1594,7 @@ $($rows -join "`n")
         [IO.File]::WriteAllText($allowlistFile, $allowText, (New-Object Text.UTF8Encoding($false)))
 
         git add docs/
+        if (Test-Path (Join-Path $RepoRoot "README.md")) { git add README.md }
         if (Test-Path $SessionLogFile) { git add context/SESSION_LOG.md }
         git add context/CURRENT.md
         $env:AI_SQUASH_MERGE = "1"

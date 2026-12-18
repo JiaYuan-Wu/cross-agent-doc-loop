@@ -2,7 +2,7 @@
 name: verification-before-done
 description: "子会话准备把 HANDOVER 标为 READY_FOR_MERGE 之前必须使用；主会话执行 collect 之前同样适用。用于确保每一条完成声明背后都有真实命令与真实输出。"
 stage: 5
-version: "1.3"
+version: "1.4"
 next: diagnosing-flow
 ---
 
@@ -24,11 +24,12 @@ next: diagnosing-flow
 2. 把看到的实际结果写进 `HANDOVER.mve_evidence`，写成可复核的形式：命令 + 关键输出片段。
 3. 功能存在但走不通，等同于未完成。
 
-### 第 2.5 步：配套文档同步（用户可见改动必查）
+### 第 2.5 步：配套文档分片（用户可见改动必查）
 1. 本任务是否改动用户可见能力（命令、入口、配置项、依赖安装、对外行为、报错文案）？
-2. 若改动：`README.md` 与 `docs/小白操作手册.md` 是否已同步更新且写进 `whitelist`？两份文件首次创建时由本任务负责。
-3. 若未触发：在 `HANDOVER.context_notes` 写明「未触发配套文档，原因：仅内部改动」。
-4. 文档里的命令必须整段可复制运行，禁止写未实现的功能。
+2. 若改动：已在任务分支写好功能分片 `docs/user-docs/<slug>.md`（含一级标题、`## README 摘要`、`## 小白操作手册` 两个非空章节），并把分片路径同时写进 `whitelist` 与 `TASK-CONFIG.user_doc`？分片正文里不要使用 `#` 级标题。
+3. 禁止把 `README.md` 与 `docs/小白操作手册.md` 写进 `whitelist`，也禁止手改两份共享文档中的自动汇总标记区块；`collect` 合并时会按分片自动汇总。
+4. 若未触发：`TASK-CONFIG.user_doc` 填 `"N/A"`，并在 `HANDOVER.context_notes` 写明「未触发配套文档，原因：仅内部改动」。
+5. 分片里的命令必须整段可复制运行，禁止写未实现的功能。
 
 ### 第 3 步：工作区洁净
 1. 执行 `git status --porcelain`。
@@ -45,7 +46,7 @@ next: diagnosing-flow
 | `public_interface` | 对外暴露的函数签名或命令行用法，精确到参数 |
 | `mve_evidence` | 命令 + 输出片段，可被第三人复核 |
 | `blockers` | 正常完成留空字符串；阻塞时写卡点、退出码、已尝试的修复 |
-| `context_notes` | 坑点、踩过的错、后续会话需要注意的约定 |
+| `context_notes` | 坑点、踩过的错、后续会话需要注意的约定；写明是否触发配套文档以及更新的功能分片路径 |
 
 ## 四、硬禁项
 
@@ -54,6 +55,7 @@ next: diagnosing-flow
 3. 禁止在验证未通过时把 `mve_passed` 写为 `true`。
 4. 禁止留下 `TODO` 占位后声明完成。
 5. 禁止跳过第 3 步直接把构建产物一起提交。
+6. 禁止把 `README.md` 或 `docs/小白操作手册.md` 写入任务白名单，禁止手改共享文档的自动汇总标记区块。
 
 ## 五、判断标准
 

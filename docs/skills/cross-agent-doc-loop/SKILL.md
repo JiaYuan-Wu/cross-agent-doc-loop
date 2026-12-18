@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.2.1**（对应项目基线 v1.0.11）。变更记录见文末。
+**当前版本：v1.3.0**（对应项目基线 v1.0.12）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -33,7 +33,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 脚本会自动完成：
 1. 若目标目录尚未初始化 Git，则执行 `git init -b main` 并配置 `core.hooksPath .ai/hooks`。
-2. 部署或增量融合 `AGENTS.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`context/`、`docs/`（含 `WORKFLOW_REF.md` 与 `03_RESEARCH.md`）、`.ai/`（引擎 + 钩子 + 技能库 + 调研采集器）、`.gitignore` 与 `.gitattributes`。
+2. 部署或增量融合 `AGENTS.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`README.md`、`docs/小白操作手册.md`、`context/`、`docs/`（含 `WORKFLOW_REF.md`、`03_RESEARCH.md` 与空的 `docs/user-docs/` 分片目录）、`.ai/`（引擎 + 钩子 + 技能库 + 调研采集器）、`.gitignore` 与 `.gitattributes`。
 3. 保证 `.ai/scripts/*.ps1` 为 **UTF-8 with BOM**，`.ai/hooks/pre-commit` 为 **纯 LF**，并校验技能库 6 个技能与索引齐全。
 4. 自动填入目标项目路径与当天日期到 `context/` 与 `docs/03_RESEARCH.md`，并运行 `doctor` 体检与 `sync` 看板刷新。
 
@@ -57,7 +57,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 1. **开工第一步（主会话 / 任何 Agent）**：先跑 `orchestrate.ps1 sync`，优先读 [CURRENT.md](context/CURRENT.md)，再结合 `docs/STATE.md` 与 `docs/PROJECT_MAP.md`；涉及规则、脚本或环境时加读 `context/DECISIONS.md` 与 `context/ENV.md`。
 2. **需求到交付闭环（五步串行，前一步未冻结禁止进入下一步）**：
-   `GrillMe (01_INTENT.md)` → `开源调研与取舍 (03_RESEARCH.md 的 RC-xx)` → `契约冻结 (02_SPEC.md，freezing-spec)` → `拆卡与 dispatch` → `子会话在 feat/Txx-* 或 fix/Txx-* 隔离开发并填 HANDOVER (含 context_notes，严禁直接改 context/)` → `collect <Txx> 硬门禁合并归档 + 自动写入 CURRENT 版本并打 tag` → `主会话刷新 context/CURRENT.md 与 SESSION_LOG.md`。
+   `GrillMe (01_INTENT.md)` → `开源调研与取舍 (03_RESEARCH.md 的 RC-xx)` → `契约冻结 (02_SPEC.md，freezing-spec)` → `拆卡与 dispatch` → `子会话在 feat/Txx-* 或 fix/Txx-* 隔离开发并填 HANDOVER (含 context_notes，严禁直接改 context/)` → `collect <Txx> 硬门禁合并归档 + 自动汇总用户文档分片 + 自动写入 CURRENT 版本并打 tag` → `主会话刷新 context/CURRENT.md 与 SESSION_LOG.md`。
 3. **2 文件以内小 Bug**：可跳过 `01_INTENT` / `03_RESEARCH` / `02_SPEC`，直接建极简 `Txx` 任务卡（`branch: fix/Txx-slug`，`research_id` 留空自动豁免）走 `dispatch` → `collect`，禁止绕过门禁。
 4. **非业务能力一律先调研**：工具类、协议、算法、集成、解析、调度、日志、鉴权等，换一家公司不需要重写的能力，禁止手搓。未落 `RC-xx` 结论前 `dispatch` 会物理拦截。
 5. **本地垃圾自动回收**：`sync` 每次巡检结束自动清理超过 7 天的日志与备份、孤儿与废弃沙盒、已合并且已归档的分支、被忽略的构建缓存；活跃任务沙盒与未合并分支永不回收。手动预览 `gc`，执行 `gc -Apply`，关闭当次自动回收用 `sync -NoGC`。
@@ -71,8 +71,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 | S1 | `grillme` | 用户提出 M / L 级需求 | `01_INTENT.md` 四要素有明确答案且用户确认 |
 | S2 | `research-open-source` | S1 出口达成 | `03_RESEARCH.md` 每课题含 2 到 3 个候选对比、取舍结论与 Plan B |
 | S3 | `freezing-spec` | S2 出口达成 | `02_SPEC.md` 无「待填写」且数据模型、接口签名、错误码三节有可执行内容 |
-| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡白名单零重叠、`research_id` 可命中、依赖已归档、`verify_cmd` 可独立跑通 |
-| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 有证据、`git status` 无副产物 |
+| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡白名单零重叠且不含共享汇总文档、`user_doc` 规范且功能分片已写入白名单、`research_id` 可命中、依赖已归档、`verify_cmd` 可独立跑通 |
+| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物 |
 | S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位根因并给出可执行修复命令 |
 
 规则：触发条件命中必须完整读该技能全文；按 `stage` 顺序接力，产物写进文档才进下一步；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口，主会话每次收尾读取并转入 `INDEX.md` 缺口表后清空；新增技能必须写 `name`、`description`（触发条件）、`stage`、`version`、`next` 并登记 [INDEX.md](.ai/skills/INDEX.md)。
@@ -91,6 +91,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.3.0 | 2026-12-18 | 修复配套文档导致并行任务白名单冲突破坏并行：`README.md` 与 `docs/小白操作手册.md` 改为由 `collect` 从 `docs/user-docs/*.md` 任务分片自动汇总，禁止写入任务白名单；任务卡 `TASK-CONFIG` 新增必填 `user_doc` 字段；`dispatch` 校验 `user_doc` 路径与白名单、拒绝共享文档，`collect` 合并前预检分片与汇总标记、合并后自动汇总并同提交提交；模板自带两份共享文档与 `docs/user-docs/` 目录；`writing-task-cards` 升 1.3、`verification-before-done` 升 1.4、`diagnosing-flow` 升 1.3，`INDEX` 升 1.5；模板决策追加 D-17 |
 | 1.2.1 | 2026-12-15 | `README.md` 纳入 `main` 可直接提交的文档放行名单（`.ai/hooks/pre-commit` 的 `is_doc` 与 `AGENTS.md` 红线 1 同步补入） |
 | 1.2.0 | 2026-12-15 | 新增 S3 技能 `freezing-spec`，技能链顺延为 S1 到 S5（`writing-task-cards` 改 S4、`verification-before-done` 改 S5）；`orchestrate.ps1`：`collect` 同提交写入 `CURRENT.md` 版本并打 tag、tag 失败阻断收尾，新增 `tag` 命令，`dispatch` 新增任务卡配置/契约/依赖归档门禁，成环直接 `BLOCKED`；`02_SPEC.md` 模板精简为依赖与许可清单；`AGENTS.md` 增加收尾读取并清空 `skill-gap.log`；模板决策追加 D-16 |
 | 1.1.4 | 2026-12-15 | `doctor` 扩为 9 项：新增 `context/CURRENT.md` 版本号必须等于主干最高 `vX.Y.Z` tag（无 tag 跳过）；`AGENTS.md` 增加上下文压缩或重启后的恢复规程（重读 `CURRENT` / `SESSION_LOG` / 任务卡 `HANDOVER` / 命中的 `SKILL.md`，禁止仅凭摘要动手）；`diagnosing-flow` 升 1.1 并补两条 doctor 第 9 项对照；模板决策追加 D-15 |

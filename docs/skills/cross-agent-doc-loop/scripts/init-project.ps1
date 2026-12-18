@@ -147,7 +147,9 @@ $requiredArtifacts = @(
     ".ai\skills\diagnosing-flow\SKILL.md",
     ".ai\scripts\orchestrate.ps1",
     ".ai\scripts\research-probe.ps1",
-    "docs\03_RESEARCH.md"
+    "README.md",
+    "docs\03_RESEARCH.md",
+    "docs\小白操作手册.md"
 )
 $missingArtifacts = @($requiredArtifacts | Where-Object { -not (Test-Path (Join-Path $TargetPath $_)) })
 if ($missingArtifacts.Count -gt 0) {

@@ -112,3 +112,13 @@
 - **配套修订**：`README.md` 纳入 `main` 可直接提交的文档放行名单，`.ai/hooks/pre-commit` 的 `is_doc` 白名单与 `AGENTS.md` 红线 1 同步补入 `README.md`，上游技能模板同步修改并升 `v1.2.1`。技能包放在 `docs/skills/` 下，属于既有 `docs/*` 放行范围，无需为了入库技能改动门禁。
 - **原因**：公开仓库不能暴露本机用户名与目录结构；原规范要求 README 随开发同步编写，但钩子白名单不含 `README.md`，主会话直接补写 README 会被门禁拦截。
 - **边界**：门禁只对 `README.md` 放行，未放宽业务代码与密钥限制；`.ai/logs/`、`.workbuddy/`、`docs/STATE.md` 继续由 `.gitignore` 排除；仓库保持公开，暂未添加 LICENSE 文件。
+
+## D-18：用户文档分片与 collect 自动汇总（解除并行白名单冲突）
+- **结论**：`README.md` 与 `docs/小白操作手册.md` 定性为共享汇总文档，禁止写进任务 `whitelist`，`dispatch` 与 `collect` 双向拦截；任务卡 `TASK-CONFIG` 新增必填字段 `user_doc`，用户可见改动填 `docs/user-docs/<slug>.md` 且该分片必须同时出现在 `whitelist`，纯内部改动填 `"N/A"`。每张任务只写自己的功能分片，`collect` 在 Squash 合并后扫描全部分片，重写两份共享文档的自动标记区块并随同一次提交落 `main`。
+- **原因**：原规则要求每个用户可见任务都改 `README.md` 与 `docs/小白操作手册.md`，导致所有此类任务 `whitelist` 重叠，`Get-ParallelGroups` 按白名单零重叠分波时只能串行派发，并行机制形同虚设。分片按功能隔离，白名单天然不重叠，同时保留「文档随任务同提交」的约束。
+- **细节约束**：
+  - 分片路径正则 `^docs/user-docs/[a-z0-9][a-z0-9-]*\.md$`；分片必须含一级标题 `# <功能名>` 与 `## README 摘要`、`## 小白操作手册` 两节且内容非空。
+  - `README.md` 使用 `<!-- AUTO-USER-DOCS-README-START -->...<!-- AUTO-USER-DOCS-README-END -->`，`docs/小白操作手册.md` 使用 `<!-- AUTO-USER-DOCS-GUIDE-START -->...<!-- AUTO-USER-DOCS-GUIDE-END -->`，区块内禁止手改；无分片时显示「（暂无用户功能）」。
+  - `dispatch` 配置门禁新增：白名单含共享文档拦截、`user_doc` 缺失 / 路径不合规 / 未写入 `whitelist` 拦截；`collect` 门禁 3 拒绝共享文档，合并前预检全部分片格式与两处标记区块存在性，失败直接 `exit 1` 防半归档。
+  - `Get-TaskUserDoc` 对缺失字段返回空串，`collect` 侧把空值按 `"N/A"` 兼容旧任务卡，不阻断历史任务合并。
+  - 上游技能同步改造：模板新增 `README.md`、`docs/小白操作手册.md`、`docs/user-docs/.gitkeep`（模板 36 变 39 文件），`writing-task-cards` 升 1.3、`verification-before-done` 升 1.4、`diagnosing-flow` 升 1.3、`INDEX.md` 升 1.5，技能升 `v1.3.0`（对应项目 `v1.0.12`）。

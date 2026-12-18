@@ -30,15 +30,19 @@ branch: feat/T01-slug
   "depends_on": [],
   "whitelist": [
     "src/example/module.py",
-    "tests/test_module.py"
+    "tests/test_module.py",
+    "docs/user-docs/example-module.md"
   ],
   "verify_cmd": "pytest tests/test_module.py",
-  "research_id": "RC-01"
+  "research_id": "RC-01",
+  "user_doc": "docs/user-docs/example-module.md"
 }
 ```
 <!-- TASK-CONFIG-END -->
 
 `research_id` 取值规则：指向 `docs/03_RESEARCH.md` 中已冻结的 `RC-xx`；纯业务逻辑任务填 `"N/A"`；`fix/*` 快速通道可留空。`dispatch` 会校验该编号能否在调研报告中命中，命中失败直接 `BLOCKED`。
+
+`user_doc` 为必填字段：用户可见改动填功能分片路径（必须同时在 `whitelist` 中），纯内部改动填 `"N/A"`。`README.md` 与 `docs/小白操作手册.md` 是共享汇总文档，严禁写进 `whitelist`；`dispatch` 会直接拦截，`collect` 会拒绝合并。用户可见的功能说明按下方分片模板写。
 
 ## 3. 交付形式与必过测试案例
 - **对外接口/命令**：`<精确签名或 CLI 用法>`
@@ -69,6 +73,36 @@ branch: feat/T01-slug
 <!-- HANDOVER-END -->
 ````
 
+### 用户文档分片模板（`docs/user-docs/<slug>.md`）
+
+改动用户可见能力的任务把分片写在本任务专属文件里，不直接改 `README.md` 与 `docs/小白操作手册.md`。文件名只用小写字母、数字与连字符（例如 `docs/user-docs/login-command.md`）。分片保留在仓库中作为功能文档原件，`collect` 自动把它汇总进两份共享文档的自动标记区块。
+
+````markdown
+# 登录命令
+
+## README 摘要
+
+提供登录命令，支持账号密码登录并返回会话令牌。
+
+## 小白操作手册
+
+1. 打开 PowerShell 并进入项目目录。
+2. 执行下面的命令并按提示输入账号密码：
+
+   ```powershell
+   powershell.exe -NoProfile -File .\login.ps1 -User demo
+   ```
+
+3. 看到「登录成功」即完成。
+````
+
+规则：
+
+1. 一级标题、`## README 摘要`、`## 小白操作手册` 三处都必须存在且内容非空，否则 `collect` 直接 `BLOCKED`。
+2. 分片正文内不要使用 `#`、`##`、`###` 级标题，可用列表、粗体与代码块，避免汇总后标题层级错乱。
+3. 多个任务各自新建或修改不同 slug 的分片即可并行；两个任务写同一个分片时白名单重叠，`dispatch` 会自动把它们排到不同波次，与同一功能串行修改的语义一致。
+4. 共享文档中 `<!-- AUTO-USER-DOCS-README-START -->` 与 `<!-- AUTO-USER-DOCS-GUIDE-START -->` 标记区块内的内容由 `collect` 自动生成，任何任务与主会话不要手改。
+
 ---
 
 ## 二、 调度引擎 V3 接口规范（`orchestrate.ps1`）
@@ -89,9 +123,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印全部命令的简明用法 | 无 |
 | `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 9 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口、`03_RESEARCH.md` 冻结区、技能库索引与元数据、`CURRENT.md` 版本号与主干最高 tag 一致；尚无 tag 时跳过第 9 项） | 无 |
-| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，依次过任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、`verify_cmd` 非空、`depends_on` 已归档）、契约门禁与调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，非 `fix/*` 任务要求 `docs/02_SPEC.md` 已冻结 |
+| `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，依次过任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、禁止包含共享汇总文档、`verify_cmd` 非空、`user_doc` 必填且路径规范并写入白名单、`depends_on` 已归档）、契约门禁与调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，非 `fix/*` 任务要求 `docs/02_SPEC.md` 已冻结 |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
-| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
+| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 预检并自动汇总用户文档分片到 `README.md` 与 `docs/小白操作手册.md` -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
 | `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 确认后解除 Junction 映射并销毁指定任务沙盒与临时分支，完成后自动 `sync` | 执行后需输入 `y` 确认 |
 | `tag` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 tag` | 主会话直接提交到 `main` 后收尾：当前提交未带版本 tag 时，按主干最高 `vX.Y.Z` 取 patch 加一；若 `CURRENT.md` 版本行尚未改成新版本，自动补写并生成一条 `chore(release)` 收尾提交，再打新 tag | 主仓库在 `main` 且干净；当前提交已带 tag 则跳过 |
 | `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存）；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
@@ -103,11 +137,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 1. **主仓库状态核验**（门禁 0）：必须在 `main` 分支且 `git status --porcelain` 为空。
 2. **沙盒漏提交检查**（门禁 1）：沙盒有未提交改动则拒绝合并。
 3. **交接回执完整性**（门禁 2）：`HANDOVER` JSON 缺失、`status` 不为 `READY_FOR_MERGE` 或 `mve_passed` 不为 `true` 则拒绝合并，且要求 `branch` 非空。
-4. **文件白名单物理核查**（门禁 3，`[1/6]`）：校对沙盒当前分支与任务卡一致，比对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截。
+4. **文件白名单物理核查**（门禁 3，`[1/6]`）：校对沙盒当前分支与任务卡一致，比对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截；任务卡 `whitelist` 含 `README.md` 或 `docs/小白操作手册.md` 时直接拒绝合并。
 5. **验收命令实测**（门禁 4，`[2/6]`）：在沙盒内亲自重跑 `verify_cmd`，退出码非 0 则拦截。
 6. **主干集成冒烟与防篡改归档**（`[3/6]`~`[6/6]`）：Squash 合并后、Commit 前在 `main` 跑 `$SmokeTestCmd`；归档任务卡保留 `main` 冻结的规则/白名单区，仅拼入沙盒 `HANDOVER` 回执，防止归档文档被篡改。合并前先确认 `context/CURRENT.md` 存在可更新的版本行；提交时同提交把版本号写成下一个 tag，提交成功后打该 tag；tag 失败直接报错退出并提示修复命令，不打印 `[DONE]`、不清理沙盒。
 
 合并方式为 `git merge --squash`，提交信息为 `feat(<Txx>): <标题> [门禁通过并已归档]`。
+
+**用户文档分片与自动汇总**（属于门禁 3 与门禁 4 之间的配套校验）：
+
+- `TASK-CONFIG.user_doc` 非 `"N/A"` 时，合并前校验路径规范、已写入 `whitelist`、沙盒分片包含一级标题与 `## README 摘要`、`## 小白操作手册` 两节且非空，现存分片均可解析，`README.md` 与 `docs/小白操作手册.md` 均含自动汇总标记；任一失败拒绝合并。
+- Squash 合并后、提交前扫描 `docs/user-docs/*.md` 重写两处自动标记区块（`AUTO-USER-DOCS-README-START/END` 与 `AUTO-USER-DOCS-GUIDE-START/END`），随同一提交落 `main`。
+- `user_doc` 缺失或为 `"N/A"` 时跳过汇总；白名单包含 `docs/user-docs/` 分片但未填 `user_doc` 会被拦截。
 
 **提交与 `pre-commit` 钩子的协作机制**：脚本在 Commit 前设置 `AI_SQUASH_MERGE=1`，并将门禁 3 核验的真实 Git 路径以纯 LF 写入 `.ai/logs/.squash_allowlist`。钩子同时校验变量与白名单才放行。任何分支统一拦截新增/修改密钥文件（`.env`、`*.key`、`*.pem` 等），删除密钥清理予以放行；在 `main` 用 `--no-renames -z` NUL 分隔读取暂存路径，并在提交 `docs/` 或 Squash 合并未含 `context/CURRENT.md` 时打印黄色软提醒。
 
@@ -140,14 +180,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收。
 
 ### 6. `fix/*` 小 Bug 快速通道规则
-2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务的 `research_id` 可留空，调研门禁与契约门禁自动豁免；任务卡自身的 `whitelist`、`verify_cmd` 等配置门禁仍然必须满足。
+2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务的 `research_id` 可留空，调研门禁与契约门禁自动豁免；任务卡自身的 `whitelist`、`verify_cmd`、`user_doc`（填 `"N/A"` 或功能分片路径）等配置门禁仍然必须满足。
 
 ### 7. 健壮性约定
 - 归档区历史同号任务会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除，防止跨迭代复用 `T01` 时提前解锁下游。
 - `sync` 先用 `git show-ref` 校验分支存在；外部命令统一走 `Invoke-QuietNative` 防止 PowerShell 5.1 `Stop` 模式因 stderr 误炸停。
 - `.gitattributes` 锁定 `.ai/hooks/pre-commit` 为 `eol=lf`。
 - `Update-ProjectMap` 通过 `<!-- MAP-TABLE-START -->` / `<!-- MAP-TABLE-END -->` 锚点局部更新表格，单元格统一单反斜杠转义竖线并压平换行。
-- **自动冲突分组**：`dispatch` 调用 `Get-ParallelGroups`，贪心分波。同波内白名单文件零重叠且无相互 `depends_on` 依赖，可并行；冲突排到后续波次。`dispatch` 先校验所有 `depends_on` 目标必须已归档，未满足直接 `BLOCKED` 并提示改 `WAITING`；成环同样 `BLOCKED`，不存在降级并行。
+- **自动冲突分组**：`dispatch` 调用 `Get-ParallelGroups`，贪心分波。同波内白名单文件零重叠且无相互 `depends_on` 依赖，可并行；冲突排到后续波次。`dispatch` 先校验所有 `depends_on` 目标必须已归档，未满足直接 `BLOCKED` 并提示改 `WAITING`；成环同样 `BLOCKED`，不存在降级并行。并行任务不得把 `README.md` 或 `docs/小白操作手册.md` 写入白名单；用户可见改动写各自的 `docs/user-docs/` 分片，由 `collect` 自动汇总，所以共享文档不再导致并行任务互相冲突。
 - **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
 - **版本 tag（每次改动必递增）**：`collect` 在合并提交内同步写入 `context/CURRENT.md` 新版本号并打同号 tag，主会话直接提交到 `main` 后运行 `orchestrate.ps1 tag` 自动补写并打 tag。版本号只认 `main` 一处，会话不自定版本，不同内容禁止复用同一版本号，tag 失败禁止宣布完成。
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。

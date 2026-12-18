@@ -15,6 +15,7 @@
 | `.ai/hooks/pre-commit` | 防止向 `main` 直接提交业务代码与密钥文件 | 已建立 |
 | `.ai/logs/` | 并发子会话运行日志与技能缺口记录，已加入 `.gitignore`；`sync` 自动回收超过 7 天的日志与备份，`skill-gap.log` 永久保留 | 自动维护 |
 | `docs/03_RESEARCH.md` | 开源调研冻结区，M / L 级需求必须先落 `RC-xx` 课题（2 到 3 个候选对比 + 取舍结论）才能拆卡 | 已建立 |
+| `docs/user-docs/` | 用户可见功能的任务专属文档分片，`collect` 自动汇总到 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块 | 已建立 |
 | `docs/` | 项目需求、契约、按需参考与任务流转总线（Docs BlackBoard） | 自动维护 |
 
 ## 二、模块与接口登记表
@@ -27,7 +28,8 @@
 
 ## 三、关键约定
 
-- 主分支 `main` 只存 `docs/`、`context/`、`.ai/`、`AGENTS.md` 与入口指针，业务代码必须走隔离 Worktree 分支经 `collect` 合并。
+- 主分支 `main` 只存 `docs/`、`context/`、`.ai/`、`AGENTS.md`、`README.md` 与入口指针，业务代码必须走隔离 Worktree 分支经 `collect` 合并。
+- `README.md` 与 `docs/小白操作手册.md` 是共享汇总文档，禁止写进任务白名单；用户可见改动写 `docs/user-docs/<slug>.md` 分片（任务卡 `user_doc` 填该路径），由 `collect` 自动汇总到两份文档的自动标记区块。
 - 任务的白名单、校验命令以 `main` 上冻结的 `docs/tasks/Txx-*.md` 中 `TASK-CONFIG` JSON 为准。
 - 非业务核心能力（工具类、协议、算法、集成）必须先调研并冻结 `RC-xx`，`dispatch` 会校验任务卡 `research_id` 能否在 `docs/03_RESEARCH.md` 命中。
 - 交接状态以 `HANDOVER` JSON 为准，脚本直接反序列化，禁止破坏其 JSON 语法。

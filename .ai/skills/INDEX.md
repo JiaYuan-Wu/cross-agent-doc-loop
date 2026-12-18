@@ -17,8 +17,8 @@ S1 grillme → S2 research-open-source → S3 freezing-spec → S4 writing-task-
 | S1 | `grillme` | 用户提出 M / L 级需求 | `01_INTENT.md` 四要素全部有明确答案且用户确认，无「待定」残留 |
 | S2 | `research-open-source` | S1 出口达成 | `03_RESEARCH.md` 中每个课题含 2 到 3 个候选对比、可选版本号、取舍结论与 Plan B |
 | S3 | `freezing-spec` | S2 出口达成，调研结论已冻结 | `02_SPEC.md` 无「待填写」残留，数据模型、接口签名、错误码三节均有可执行内容且获用户确认 |
-| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡 `whitelist` 零重叠、`research_id` 可命中、`depends_on` 已满足、`verify_cmd` 可独立跑通 |
-| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动已同步配套文档、`git status` 无副产物 |
+| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡 `whitelist` 零重叠且不含共享汇总文档、`user_doc` 规范且分片写入 `whitelist`、`research_id` 可命中、`depends_on` 已满足、`verify_cmd` 可独立跑通 |
+| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物 |
 | S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位到具体根因并给出可执行修复命令 |
 
 交接契约：每个技能结束时，必须把下一阶段要用的产物写进对应文档，禁止只在聊天里口头交代。下游技能只读文档，不读聊天记录。
@@ -30,9 +30,9 @@ S1 grillme → S2 research-open-source → S3 freezing-spec → S4 writing-task-
 | S1 | `grillme` | M / L 级需求启动，需要把模糊想法拷问到可执行 | 1.1 | [grillme/SKILL.md](grillme/SKILL.md) |
 | S2 | `research-open-source` | 用户提出新业务需求，或需要引入任何非业务核心能力 | 1.2 | [research-open-source/SKILL.md](research-open-source/SKILL.md) |
 | S3 | `freezing-spec` | 调研结论已冻结，需要把接口契约写入 `docs/02_SPEC.md` | 1.0 | [freezing-spec/SKILL.md](freezing-spec/SKILL.md) |
-| S4 | `writing-task-cards` | 契约冻结后，需要把需求拆成可并行的 `Txx` 任务卡 | 1.2 | [writing-task-cards/SKILL.md](writing-task-cards/SKILL.md) |
-| S5 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.3 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
-| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发 | 1.2 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
+| S4 | `writing-task-cards` | 契约冻结后，需要把需求拆成可并行的 `Txx` 任务卡 | 1.3 | [writing-task-cards/SKILL.md](writing-task-cards/SKILL.md) |
+| S5 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.4 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
+| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发 | 1.3 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
 
 ## 三、加载规则
 
@@ -69,6 +69,7 @@ next: <完成后应读的下一个技能名，末端写 diagnosing-flow>
 
 | 版本 | 日期 | 变更内容 |
 | :---: | :--- | :--- |
+| 1.5 | 2026-12-18 | 修复配套文档导致并行失效：`README.md` 与 `docs/小白操作手册.md` 禁止进入任务白名单，改为任务专属分片 `docs/user-docs/<slug>.md` + `TASK-CONFIG.user_doc` 必填 + `collect` 自动汇总；`writing-task-cards` 升 1.3、`verification-before-done` 升 1.4、`diagnosing-flow` 升 1.3 |
 | 1.4 | 2026-12-15 | 新增 `freezing-spec`（S3）填补契约冻结阶段空白，阶段顺延：`writing-task-cards` 升 1.2 改 S4，`verification-before-done` 升 1.3 改 S5，`research-open-source` 升 1.2 指向新技能，`diagnosing-flow` 升 1.2 补配置/依赖/契约门禁对照 |
 | 1.3 | 2026-12-15 | `diagnosing-flow` 升 1.1，增加 `doctor` 第 9 项版本号与主干 tag 不一致、缺失版本行两条对照；`verification-before-done` 同批保持 1.2 |
 | 1.2 | 2026-12-15 | `verification-before-done` 新增第 2.5 步配套文档核对，S4 出口判据补「用户可见改动已同步 `README.md` 与 `docs/小白操作手册.md`」 |

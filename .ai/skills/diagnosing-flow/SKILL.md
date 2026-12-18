@@ -2,7 +2,7 @@
 name: diagnosing-flow
 description: "出现 BLOCKED 或 ERROR 拦截、任务长时间 STALLED、collect 合并被拒、pre-commit 钩子拦截、或发现会话没读技能就直接开写时必须使用。用于按固定顺序定位根因，禁止凭猜测修复。"
 stage: 0
-version: "1.2"
+version: "1.3"
 next: verification-before-done
 ---
 
@@ -40,6 +40,12 @@ next: verification-before-done
 | `[BLOCKED] 任务卡配置门禁未通过` 且提示 `缺少 task_id 或 branch` / `任务编号重复` / `branch ... 不匹配` / `whitelist 为空` / `whitelist 禁止通配或目录` / `缺少 TASK-CONFIG` / `verify_cmd 为空` | 任务卡字段不完整或格式不合规 | 按提示补齐或改正任务卡相应字段，重新提交 `main` 后再 `dispatch` |
 | `[BLOCKED] 任务卡配置门禁未通过` 且提示 `前置依赖 Txx 尚未归档（depends_on 未满足）` | 任务未等前置完成就标了 `READY`，或依赖编号写错 | 把该任务卡改为 `status: WAITING` 等前置归档自动解锁；编号写错就改为正确编号并提交 |
 | `[BLOCKED] 任务卡配置门禁未通过` 且提示 `契约未冻结：docs/02_SPEC.md ...` | `02_SPEC.md` 仍为占位模板或章节为空 | 按 `freezing-spec` 技能填完三节、删掉「待填写」并提交；只有 `fix/*` 快速通道豁免 |
+| `[BLOCKED] 任务卡配置门禁未通过` 且提示 `缺少 user_doc 字段` / `user_doc 路径不合规` / `user_doc ... 未写入 whitelist` | 没按用户文档分片规则填写 `user_doc` | 在 `TASK-CONFIG` 填 `"user_doc": "docs/user-docs/<slug>.md"`，并把同一路径加入 `whitelist`；纯内部改动填 `"N/A"` |
+| `[BLOCKED] 任务卡配置门禁未通过` 且提示 `whitelist 禁止包含共享汇总文档` | 仍把 `README.md` 或 `docs/小白操作手册.md` 写进白名单，会导致所有并行任务白名单重叠 | 从 `whitelist` 删除这两份共享文档；用户可见改动说明写进 `docs/user-docs/<slug>.md` 分片并加入 `whitelist`，由 `collect` 自动汇总 |
+| `[BLOCKED] 任务白名单包含共享汇总文档 ... collect 拒绝合并` | 任务卡仍在旧规则下写成，白名单带共享汇总文档 | 从 `whitelist` 删除共享文档，改为用户文档分片并更新任务卡，重新派发与验收 |
+| `[BLOCKED] 用户文档分片不合格：docs/user-docs/...（缺少...）` | 分片缺一级标题、`## README 摘要` 或 `## 小白操作手册`，或对应章节为空 | 按 `docs/WORKFLOW_REF.md` 第一节的分片模板补齐并提交，再执行 `collect` |
+| `[BLOCKED] README.md 缺少自动汇总标记区块` 或 `docs/小白操作手册.md 缺少自动汇总标记区块` | 共享文档的自动汇总标记被删除或改名 | 恢复 `<!-- AUTO-USER-DOCS-README-START -->`/`END` 与 `<!-- AUTO-USER-DOCS-GUIDE-START -->`/`END` 标记区块后重试 |
+| `[BLOCKED] 白名单包含 docs/user-docs/ 分片但 TASK-CONFIG 未填写 user_doc` | 白名单有功能分片却没挂 `user_doc` 字段，无法校验与汇总 | 给 `TASK-CONFIG` 补 `"user_doc": "docs/user-docs/<slug>.md"`，或把与任务无关的分片移出 `whitelist` |
 | `[BLOCKED] 任务存在循环依赖，无法分波` 或 `[BLOCKED] 依赖分组失败` | `depends_on` 形成环或指向错误任务 | 检查各任务卡的 `depends_on`，消除环后重新提交 `main` 再 `dispatch` |
 | `[BLOCKED] 调研门禁未通过` 且提示 `未填写 research_id` | 任务卡缺调研挂接 | 在 `TASK-CONFIG` 加 `"research_id"`；纯业务逻辑填 `"N/A"`；`fix/*` 可留空 |
 | `[BLOCKED] 调研门禁未通过` 且提示 `未在 docs/03_RESEARCH.md 中找到` | 编号写了但文档里没有对应课题 | 到 `03_RESEARCH.md` 补该 `RC` 课题，或改成已存在的编号 |

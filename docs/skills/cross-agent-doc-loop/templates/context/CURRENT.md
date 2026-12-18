@@ -13,6 +13,7 @@
 - 已建立 **跨 Agent 上下文体系 (`context/`)** 与多工具入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`.cursor/rules/00-context.mdc`），以及 **5 段式大白话输出规范**。
 - 已建立 **流程技能库 `.ai/skills/`**：6 个技能按 S1 到 S5 接力（`grillme` → `research-open-source` → `freezing-spec` → `writing-task-cards` → `verification-before-done`），`diagnosing-flow` 作 S0 横切诊断。
 - 已建立 **开源调研冻结区 `docs/03_RESEARCH.md`**：`RC-00` 记录工程脚本运行基线；非业务能力必须先落 `RC-xx` 才能拆卡。
+- 已建立 **用户文档分片与自动汇总**：用户可见改动写 `docs/user-docs/<slug>.md` 分片并在任务卡 `user_doc` 填该路径，`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块；两份共享文档禁止写进任务白名单，避免并行任务白名单重叠。
 - `doctor` 9 项体检已就绪（含调研冻结区、技能库一致性与 `CURRENT.md` 版本号同主干 tag 一致校验）。
 - **本地垃圾自动回收**已就绪：`sync` 每次巡检结束按 7 天保留期清理超期日志、旧备份、孤儿沙盒、已合并分支与被忽略的构建缓存；`gc` 可随时预览，`gc -Apply` 立即执行。
 

@@ -2,7 +2,7 @@
 name: writing-task-cards
 description: "契约冻结（docs/02_SPEC.md）完成、需要把需求拆成可并行执行的 Txx 任务卡时必须使用。拆卡粒度、白名单划分、依赖声明全部按本技能执行。"
 stage: 4
-version: "1.2"
+version: "1.3"
 next: verification-before-done
 ---
 
@@ -38,6 +38,7 @@ next: verification-before-done
 2. **完整覆盖**：任务实际会改的每个文件都必须写进 `whitelist`，漏写会被 `collect` 门禁 3 物理拦截。
 3. **不许写通配**：`src/*`、`tests/**` 这类写法一律禁止，必须是精确文件路径。
 4. **任务卡自身可改**：子会话允许修改本任务卡的 `status` 与 `HANDOVER`，其余区域由 `main` 冻结。
+5. **共享汇总文档禁入白名单**：`README.md` 与 `docs/小白操作手册.md` 是全局唯一汇总文件，任何任务卡不得把它们写进 `whitelist`。用户可见改动的文档说明写进功能分片 `docs/user-docs/<slug>.md`（加入 `whitelist`），由 `collect` 自动汇总到两份共享文档；否则所有用户可见任务的白名单都包含这两份文件，全部互相冲突，只能串行。`dispatch` 与 `collect` 都会拦截违规任务卡。
 
 ## 四、依赖声明
 
@@ -54,13 +55,21 @@ next: verification-before-done
 | `title` | 中文短语，同时作为会话名后半段，格式 `T01-<任务目标>` |
 | `branch` | `feat/T01-slug` 或 `fix/T01-slug`，与任务号一致 |
 | `research_id` | 指向 `docs/03_RESEARCH.md` 中已冻结的 `RC-xx`；纯业务逻辑任务写 `"N/A"`；`fix/*` 快速通道可留空 |
-| `whitelist` | 精确文件路径数组，同批零重叠 |
+| `whitelist` | 精确文件路径数组，同批零重叠，禁止写共享汇总文档 `README.md` 与 `docs/小白操作手册.md` |
+| `user_doc` | 必填。用户可见改动填功能分片路径（如 `docs/user-docs/login-command.md`，必须同时在 `whitelist` 中）；纯内部改动填 `"N/A"` |
 | `verify_cmd` | 可直接复制运行的完整命令，必须能在沙盒内独立跑通 |
 | `TC-01` 到 `TC-03` | 分别覆盖正常主路径、边界空值、异常容错 |
 
 `research_id` 由 `dispatch` 硬校验：填了编号但在调研报告里找不到，派发直接拦截。这条是防止「跳过调研直接开干」的物理闸门。
 
-`dispatch` 还会做任务卡配置门禁：`task_id` 唯一且格式为 `T<数字>`、`branch` 与任务编号匹配、`whitelist` 非空且不含通配或目录、`verify_cmd` 非空、`depends_on` 全部已归档；非 `fix/*` 任务还要求 `02_SPEC.md` 已冻结。任一不满足整批 `BLOCKED`。
+`dispatch` 还会做任务卡配置门禁：`task_id` 唯一且格式为 `T<数字>`、`branch` 与任务编号匹配、`whitelist` 非空且不含通配或目录、`whitelist` 不含共享汇总文档、`verify_cmd` 非空、`user_doc` 必填且路径规范并写入 `whitelist`、`depends_on` 全部已归档；非 `fix/*` 任务还要求 `02_SPEC.md` 已冻结。任一不满足整批 `BLOCKED`。
+
+### 用户文档分片（`user_doc`）
+
+1. 改动用户可见能力时，在任务分支新建或更新 `docs/user-docs/<slug>.md`（文件名只用小写字母、数字与连字符），同时写入 `whitelist` 与 `TASK-CONFIG.user_doc`。
+2. 分片必须包含一级标题（功能名）、`## README 摘要`、`## 小白操作手册` 两个非空章节，正文不使用 `#` 级标题；完整模板见 `docs/WORKFLOW_REF.md` 第一节。
+3. 多个任务各自写不同 slug 的分片即可并行；两个任务修改同一分片时白名单重叠，自动排到不同波次。
+4. `collect` 合并前校验分片格式，合并后自动把全部 `docs/user-docs/*.md` 汇总到 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块并随同一提交落 `main`，禁止手改这两个标记区块。
 
 ## 六、硬禁项
 
@@ -68,3 +77,4 @@ next: verification-before-done
 2. 禁止一张卡跨两个互不相关的模块。
 3. 禁止把 `verify_cmd` 写成 `echo ok` 之类的假校验。
 4. 禁止在同一波次安排白名单重叠的任务。
+5. 禁止把 `README.md` 或 `docs/小白操作手册.md` 写入 `whitelist`，也禁止手改共享文档中的自动汇总标记区块。
