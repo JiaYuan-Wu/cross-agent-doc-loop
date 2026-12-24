@@ -47,6 +47,17 @@ function Merge-LinesIfMissing {
     return 0
 }
 
+function Merge-UserDocBlock {
+    param([string]$FilePath, [string]$TagName, [string]$Title)
+    $existing = Get-Content $FilePath -Raw -Encoding UTF8
+    $pattern = "(?s)<!-- AUTO-USER-DOCS-$TagName-START -->.*?<!-- AUTO-USER-DOCS-$TagName-END -->"
+    if ($existing -match $pattern) { return $false }
+    $block = "`n## $Title`n`n> 以下内容由 ``collect`` 从 ``docs/user-docs/*.md`` 自动汇总，请勿手改标记区块内的文字。`n`n<!-- AUTO-USER-DOCS-$TagName-START -->`n（暂无用户功能）`n<!-- AUTO-USER-DOCS-$TagName-END -->`n"
+    $updated = $existing.TrimEnd() + "`n" + $block
+    [IO.File]::WriteAllText($FilePath, $updated, $utf8NoBom)
+    return $true
+}
+
 Write-Host "`n[1/5] 检查并初始化 Git 仓库: $TargetPath" -ForegroundColor Cyan
 if (-not (Test-Path (Join-Path $TargetPath ".git"))) {
     git -C $TargetPath init -b main | Out-Null
@@ -80,8 +91,26 @@ Get-ChildItem -Path $TemplatesDir -Recurse -Force -File | ForEach-Object {
             return
         }
         if ($rel -eq ".gitattributes") {
-            $added = Merge-LinesIfMissing -FilePath $dst -RequiredLines @(".ai/hooks/pre-commit text eol=lf") -CommentHeader "# Cross-Agent Doc Loop 钩子换行锁定"
+            $added = Merge-LinesIfMissing -FilePath $dst -RequiredLines @("* text=auto", ".ai/hooks/pre-commit text eol=lf") -CommentHeader "# Cross-Agent Doc Loop 文本换行约定"
             Write-Host "  [MERGE] .gitattributes 已存在，安全补齐 $added 条 LF 约束。" -ForegroundColor DarkCyan
+            return
+        }
+        if ($rel -eq "README.md") {
+            if (Merge-UserDocBlock -FilePath $dst -TagName "README" -Title "已实现的功能") {
+                Write-Host "  [MERGE] README.md 已存在，已追加自动汇总标记区块（原有内容未改动）。" -ForegroundColor DarkCyan
+            } else {
+                Write-Host "  [SKIP] 已存在: $rel" -ForegroundColor Yellow
+            }
+            $skipped++
+            return
+        }
+        if ($rel -eq "docs\小白操作手册.md") {
+            if (Merge-UserDocBlock -FilePath $dst -TagName "GUIDE" -Title "功能分步指南（自动汇总）") {
+                Write-Host "  [MERGE] docs/小白操作手册.md 已存在，已追加自动汇总标记区块（原有内容未改动）。" -ForegroundColor DarkCyan
+            } else {
+                Write-Host "  [SKIP] 已存在: $rel" -ForegroundColor Yellow
+            }
+            $skipped++
             return
         }
         Write-Host "  [SKIP] 已存在: $rel" -ForegroundColor Yellow
@@ -149,6 +178,7 @@ $requiredArtifacts = @(
     ".ai\scripts\research-probe.ps1",
     "README.md",
     "docs\03_RESEARCH.md",
+    "docs\04_REVIEW.md",
     "docs\小白操作手册.md"
 )
 $missingArtifacts = @($requiredArtifacts | Where-Object { -not (Test-Path (Join-Path $TargetPath $_)) })

@@ -337,6 +337,18 @@ function Update-CurrentVersionFile {
     if ($raw -notmatch $pattern) { return $false }
     $updated = [regex]::Replace($raw, $pattern, { param($m) $m.Groups[1].Value + '`' + $Tag + '`' })
     [IO.File]::WriteAllText($curFile, $updated, (New-Object Text.UTF8Encoding($false)))
+    # README 若声明了「当前版本：`vX.Y.Z`」，一并同步为新 tag，避免发版后门面版本号漂移
+    $readmeFile = Join-Path $RepoRoot "README.md"
+    if (Test-Path $readmeFile) {
+        $readmeRaw = Get-Content -LiteralPath $readmeFile -Raw -Encoding UTF8
+        $readmePattern = '(当前版本[：:]\s*)`v\d+\.\d+\.\d+`'
+        if ($readmeRaw -match $readmePattern) {
+            $newReadme = [regex]::Replace($readmeRaw, $readmePattern, { param($m) $m.Groups[1].Value + '`' + $Tag + '`' })
+            if ($newReadme -ne $readmeRaw) {
+                [IO.File]::WriteAllText($readmeFile, $newReadme, (New-Object Text.UTF8Encoding($false)))
+            }
+        }
+    }
     return $true
 }
 
@@ -898,12 +910,19 @@ switch ($Command) {
             $curOk = ($curCount -le 100)
         }
         Report-Check $curOk "context/CURRENT.md 存在且未超 100 行 (当前 $curCount 行)" "精简 context/CURRENT.md 至 100 行以内"
+        $slogFile = Join-Path $RepoRoot "context\SESSION_LOG.md"
+        if (Test-Path $slogFile) {
+            $slogCount = @(Get-Content -LiteralPath $slogFile -Encoding UTF8).Count
+            if ($slogCount -gt 300) {
+                Write-Host "  [WARN] context/SESSION_LOG.md 已有 $slogCount 行（超过 300 行），建议把最早条目归档到 docs/archive/session-log-YYYY.md。" -ForegroundColor Yellow
+            }
+        }
 
         $requiredPaths = @(
             "AGENTS.md", "CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", "opencode.json",
             ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md",
             "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md",
-            "docs\03_RESEARCH.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1",
+            "docs\03_RESEARCH.md", "docs\04_REVIEW.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1",
             "README.md", "docs\小白操作手册.md"
         )
         $missing = @($requiredPaths | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
@@ -950,10 +969,23 @@ switch ($Command) {
         $skillIssues = @()
         $skillDirCount = 0
         $indexCount = -1
+        $indexSkillVersions = @{}
         $indexFile = Join-Path $skillsDir "INDEX.md"
         if (Test-Path $indexFile) {
             $indexRaw = Get-Content $indexFile -Raw -Encoding UTF8
             $indexCount = ([regex]::Matches($indexRaw, '\]\(([a-z0-9\-]+)/SKILL\.md\)')).Count
+            # 解析 INDEX 技能清单表：| 阶段 | 技能 | 触发条件 | 版本 | 路径 |，用于与各 SKILL.md frontmatter 版本比对
+            foreach ($line in ($indexRaw -split '\r?\n')) {
+                if ($line -match '^\|\s*S?\d+\s*\|') {
+                    $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+                    if ($cells.Count -ge 5) {
+                        $linkMatch = [regex]::Match($cells[$cells.Count - 1], '^\[[^\]]+\]\(([a-z0-9\-]+)/SKILL\.md\)$')
+                        if ($linkMatch.Success -and $cells[$cells.Count - 2] -match '^[0-9]+\.[0-9]+$') {
+                            $indexSkillVersions[$linkMatch.Groups[1].Value] = $cells[$cells.Count - 2]
+                        }
+                    }
+                }
+            }
         } else {
             $skillIssues += "缺少 .ai/skills/INDEX.md"
         }
@@ -966,6 +998,18 @@ switch ($Command) {
                 $head = Get-Content $sf -Raw -Encoding UTF8
                 foreach ($key in @("name", "description", "stage", "version", "next")) {
                     if ($head -notmatch "(?m)^$key\s*:") { $skillIssues += "$($d.Name) 缺 $key 字段" }
+                }
+                $skillVer = [regex]::Match($head, '(?m)^version\s*:\s*"?([0-9]+\.[0-9]+)"?\s*$')
+                $skillNext = [regex]::Match($head, '(?m)^next\s*:\s*"?([a-z0-9\-]+)"?\s*$')
+                if ($indexSkillVersions.ContainsKey($d.Name)) {
+                    if ($skillVer.Success -and $indexSkillVersions[$d.Name] -ne $skillVer.Groups[1].Value) {
+                        $skillIssues += "$($d.Name) 版本不一致（INDEX 登记 $($indexSkillVersions[$d.Name])，SKILL.md 为 $($skillVer.Groups[1].Value)）"
+                    }
+                } else {
+                    $skillIssues += "$($d.Name) 未登记在 INDEX.md 技能清单表中"
+                }
+                if ($skillNext.Success -and -not (Test-Path (Join-Path $skillsDir "$($skillNext.Groups[1].Value)\SKILL.md"))) {
+                    $skillIssues += "$($d.Name) 的 next 指向不存在的技能 '$($skillNext.Groups[1].Value)'"
                 }
             }
             if ($indexCount -ge 0 -and $indexCount -ne $skillDirCount) {
@@ -996,8 +1040,21 @@ switch ($Command) {
                 $versionName = "context/CURRENT.md 版本号($($vm.Groups[1].Value))与主干 tag($latestTag) 一致"
                 $versionHint = "提交改动后运行 orchestrate.ps1 tag 自动补写 CURRENT.md 并打新 tag；或手动改 CURRENT.md 为 $latestTag 后按规范打对应 tag"
             } else {
-                $versionOk = $true
-                $versionName = "$($vm.Groups[1].Value) 与主干最高 tag 一致（context/CURRENT.md）"
+                # README 若声明当前版本，也必须与主干最高 tag 一致，防止门面文档版本漂移
+                $readmeTagMis = ""
+                $readmeVerFile = Join-Path $RepoRoot "README.md"
+                if (Test-Path $readmeVerFile) {
+                    $readmeVerRaw = Get-Content -LiteralPath $readmeVerFile -Raw -Encoding UTF8
+                    $rm = [regex]::Match($readmeVerRaw, '当前版本[：:]\s*`(v\d+\.\d+\.\d+)`')
+                    if ($rm.Success -and $rm.Groups[1].Value -ne $latestTag) { $readmeTagMis = $rm.Groups[1].Value }
+                }
+                if ($readmeTagMis -ne "") {
+                    $versionName = 'README.md 当前版本(' + $readmeTagMis + ')与主干 tag(' + $latestTag + ') 一致'
+                    $versionHint = '把 README.md 的「当前版本：`' + $readmeTagMis + '`」改为 `' + $latestTag + '`，或运行 orchestrate.ps1 tag 自动同步'
+                } else {
+                    $versionOk = $true
+                    $versionName = "$($vm.Groups[1].Value) 与主干最高 tag 一致（context/CURRENT.md 与 README.md）"
+                }
             }
         }
         Report-Check $versionOk $versionName $versionHint
@@ -1684,6 +1741,7 @@ $($rows -join "`n")
         if ($vm.Groups[1].Value -ne $nextTag) {
             [void](Update-CurrentVersionFile -Tag $nextTag)
             Invoke-QuietNative { git add context/CURRENT.md } | Out-Null
+            if (Test-Path (Join-Path $RepoRoot "README.md")) { Invoke-QuietNative { git add README.md } | Out-Null }
             Invoke-QuietNative { git commit -m "chore(release): 当前版本号更新至 $nextTag" }
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "[ERROR] 提交 CURRENT.md 版本号失败，请检查 pre-commit 输出。" -ForegroundColor Red

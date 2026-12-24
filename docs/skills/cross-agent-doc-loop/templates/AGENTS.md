@@ -99,7 +99,7 @@
 - 问题根因：两任务都从 v1 起步，各自做完都以为自己是 v2，合并时认不出对方的版本，互相覆盖或重复。
 - 铁律：版本号只认 `main` 主干一处，任何会话严禁自行指定版本号或 git tag。
 - **每次改动落 `main` 都必须打新版本 tag**：无论通过 `collect` 自动合并，还是主会话直接提交的规范、文档、配置、脚本调整，只要在 `main` 上产生新提交，就取主干最高 `vX.Y.Z` 的 patch 加一打 tag（`v1.0.1`、`v1.0.2`…），并在 `context/CURRENT.md` 写明当前版本。严禁多个不同内容复用同一个版本号；新提交未打 tag 视为未收尾。
-- 采用 git tag，`v1.0.0` 起步；`collect` 合并成功后由脚本自动更新 `CURRENT.md` 版本号并打 tag，主会话直接提交后运行 `orchestrate.ps1 tag` 自动补写并打 tag，会话全程不手改其他文件中的版本号。禁止在没有新 tag 的情况下宣布完成。
+- 采用 git tag，`v1.0.0` 起步；`collect` 合并成功后由脚本自动更新 `CURRENT.md` 版本号并打 tag，主会话直接提交后运行 `orchestrate.ps1 tag` 自动补写并打 tag，脚本同时同步 `README.md` 的「当前版本」行，会话全程不手改其他文件中的版本号。禁止在没有新 tag 的情况下宣布完成。
 - 四层兜底：① 独立沙盒隔离文件；② 白名单零重叠；③ 开工先 `sync` 读共享总线；④ 合并过六道门禁。
 
 ### 4. 自动合并
@@ -159,4 +159,4 @@
 ---
 
 ## 七、 收尾复盘 (`docs/04_REVIEW.md`)
-当 `docs/tasks/` 清空且主干回归测试全绿后，主会话生成 `docs/04_REVIEW.md` 汇总版本评测与遗留点（`NEXT-01`），同步刷新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`。
+当 `docs/tasks/` 清空且主干回归测试全绿后，主会话在骨架自带的 `docs/04_REVIEW.md` 模板上填写版本评测与遗留点（`NEXT-01`），同步刷新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`。

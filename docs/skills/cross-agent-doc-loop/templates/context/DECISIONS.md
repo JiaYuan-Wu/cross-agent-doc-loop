@@ -97,3 +97,14 @@
   4. 模板 `context/CURRENT.md` 版本行说明改为「首次 `tag` 后由脚本自动改写」，不再暗示初始化后已存在 `v1.0.0` 基线。
 - **原因**：`user_doc: ""` 能绕过必填门禁；共享文档或分片损坏时 `doctor` 全 PASS 直到 `collect` 才被拦，反馈太晚；PowerShell 5.1 `Stop` 模式下外部命令写 stderr 会升级为终止异常，未包裹的 `git`/`cmd /c` 调用在正常流程中存在中途炸停隐患。
 - **边界**：`collect` 侧保持空 `user_doc` 与 `"N/A"` 等价的历史兼容（白名单含分片仍被预检拦截）；本改动对应技能 `v1.4.0`。
+
+## D-19：最终收尾优化（04_REVIEW 模板、版本防漂移、技能索引深度校验、SESSION_LOG 软提醒）
+- **结论**：
+  1. 新增 `docs/04_REVIEW.md` 验收复盘模板并纳入 `init-project.ps1` 必检产物（模板共 40 个文件），补上 `AGENTS.md` 与 `sync` 提示一直引用但仓库缺失的文件。
+  2. `Update-CurrentVersionFile` 在写入 `context/CURRENT.md` 新版本的同时，用正则同步改写 `README.md` 的「当前版本：`vX.Y.Z`」行；`collect` 与 `tag` 的 `chore(release)` 提交一并暂存 `README.md`；`doctor` 第 9 项同步校验 `README.md` 版本与主干最高 tag 一致。
+  3. `doctor` 第 8 项解析 `INDEX.md` 技能清单表，逐项校验 `SKILL.md` frontmatter `version` 与登记版本一致、每个技能必须登记、`next` 指向的技能必须存在。
+  4. `doctor` 第 5 项对 `context/SESSION_LOG.md` 超过 300 行输出黄色 `[WARN]` 建议归档，不参与 PASS/FAIL 判定。
+  5. `.gitattributes` 统一 `* text=auto`，老项目由 `init-project.ps1` 增量补齐；`.ai/hooks/pre-commit` 仍由 `eol=lf` 单独锁定。
+  6. `init-project.ps1` 对已存在的 `README.md` 与 `docs/小白操作手册.md`，若缺少 `AUTO-USER-DOCS-*` 标记区块则只追加标记区块、不改动原有内容，保证老项目增量升级后 `doctor` 第 6 项直接通过。
+- **原因**：发版只改 `CURRENT.md` 会让 `README.md` 门面版本长期漂移，靠人工记忆同步必然遗漏；技能版本与索引登记脱节、`next` 指向已改名技能时，只有读到那一步才会暴露；`SESSION_LOG.md` 无上限增长会持续消耗后续会话上下文；文件真实数量与文档描述不一致会误导新用户。
+- **边界**：`README.md` 未写「当前版本：`vX.Y.Z`」行时自动同步静默跳过；`SESSION_LOG.md` 超长只提醒不阻断；`doctor` 仍为 9 项，未新增体检项；本改动对应技能 `v1.5.0`。

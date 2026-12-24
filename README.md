@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.12`（项目骨架），技能包版本：`v1.3.0`。
+当前版本：`v1.0.14`（项目骨架），技能包版本：`v1.5.0`。
 
 ## 已具备的能力
 
@@ -19,9 +19,9 @@
 | 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 与 `help` 八个命令 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
-| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文、入口、用户文档汇总、调研区、技能库与版本号一致性 |
+| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长提醒）、入口与用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性 |
 | 用户文档分片与自动汇总 | `docs/user-docs/` 与两份共享文档的自动标记区块 | 用户可见改动写任务专属分片，任务卡 `user_doc` 填分片路径；`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 并同提交落 `main`，共享文档不写进白名单，并行任务不再互相冲突 |
-| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 39 个文件骨架（含 `README.md`、`docs/小白操作手册.md` 与 `docs/user-docs/` 分片目录） |
+| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 40 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md` 与 `docs/user-docs/` 分片目录） |
 
 ## 3 步快速上手
 

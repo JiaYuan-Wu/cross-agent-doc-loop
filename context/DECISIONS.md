@@ -131,3 +131,15 @@
   4. 模板 `context/CURRENT.md` 版本行说明改为「首次 `tag` 后由脚本自动改写」；项目 `README.md` 命令数改为八个（补 `help`）；`docs/小白操作手册.md` 报错示例改为 `<旧版本>`/`<新版本>` 占位，避免每次升版本后示例过期；`context/CURRENT.md` 清理过期版本号、「36 文件」与重复「本轮」。
 - **原因**：`user_doc: ""` 能绕过必填门禁；共享文档或分片损坏时 `doctor` 全 PASS 直到 `collect` 才被拦，反馈太晚；PowerShell 5.1 `Stop` 模式下外部命令写 stderr 会升级为终止异常，未包裹的 `git worktree add`/`git merge`/`cmd /c verify_cmd` 等在正常流程中存在中途炸停隐患；文档里硬编码的旧版本号会造成事实漂移。
 - **边界**：`collect` 侧继续保持空 `user_doc` 与 `N/A` 等价的历史兼容（白名单含分片仍被预检拦截）；doctor 仍为 9 项；LICENSE、`SESSION_LOG.md` 归档上限、`.gitattributes` 通用换行规则与拆分脚本属观察项，本轮不改；上游技能升 `v1.4.0`（对应项目 `v1.0.13`）。
+
+## D-20：最终收尾优化（04_REVIEW 模板、版本防漂移、技能索引深度校验、SESSION_LOG 软提醒、LF 统一）
+- **结论**：
+  1. 新增 `docs/04_REVIEW.md` 验收复盘模板并纳入 `init-project.ps1` 必检产物与 `doctor` 第 6 项必备路径，模板文件数由 39 变为 40，补上 `AGENTS.md` 第七节与 `sync` 提示一直引用却缺失的文件。
+  2. 版本防漂移：`Update-CurrentVersionFile` 写 `context/CURRENT.md` 时同步用正则改写 `README.md` 的「当前版本：`vX.Y.Z`」行；`collect` 与 `tag` 的收尾提交一并暂存 `README.md`；`doctor` 第 9 项追加校验 `README.md` 当前版本与主干最高 tag 一致。
+  3. `doctor` 第 8 项解析 `.ai/skills/INDEX.md` 技能清单表，逐项校验 `SKILL.md` frontmatter `version` 与登记版本一致、每个技能必须登记、`next` 指向的技能必须存在。
+  4. `doctor` 第 5 项在 `context/SESSION_LOG.md` 超过 300 行时输出黄色 `[WARN]` 建议归档，不参与 PASS/FAIL 判定。
+  5. `.gitattributes` 统一 `* text=auto`，`.ai/hooks/pre-commit` 仍单独 `eol=lf`；`init-project.ps1` 对老项目增量补齐这两条。
+  6. 同步修正门面事实：`README.md` 当前版本与技能包版本、`docs/小白操作手册.md` 与 `context/CURRENT.md` 的模板文件数（39 → 40），并补齐 doctor 第 5、8、9 项新增报错对照行。
+  7. `init-project.ps1` 对已存在的 `README.md` 与 `docs/小白操作手册.md`，若缺少 `AUTO-USER-DOCS-*` 标记区块则只追加标记区块、不改原有内容，修复老项目增量升级后 `doctor` 第 6 项直接失败的问题。
+- **原因**：发版只改 `CURRENT.md` 必然让 `README.md` 版本号长期漂移，靠人工记忆同步不可靠；技能版本与索引登记脱节、`next` 指向已改名技能时，问题要到真正读该技能才暴露，反馈太晚；`SESSION_LOG.md` 无上限增长会持续消耗后续会话上下文预算；文档写错文件数会误导新用户。
+- **边界**：`README.md` 未写「当前版本：`vX.Y.Z`」行时同步静默跳过；`SESSION_LOG.md` 超长只提醒不阻断；`doctor` 仍为 9 项；`.gitattributes` 的 `* text=auto` 不改变已入库文件内容，只约束后续新增与规范化；上游技能升 `v1.5.0`（对应项目 `v1.0.14`）。
