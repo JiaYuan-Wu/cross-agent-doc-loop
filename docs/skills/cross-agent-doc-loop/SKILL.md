@@ -6,7 +6,7 @@ description: >-
   research-open-source, freezing-spec, writing-task-cards, verification-before-done, diagnosing-flow),
   a research freeze zone (docs/03_RESEARCH.md) for third-party selection, multi-agent entry
   pointers, Git Worktree isolation with six collect gates (orchestrate.ps1 + pre-commit),
-  8-item doctor checks, and a mandatory 5-section plain-language report. Use when initializing
+  9-item doctor checks, and a mandatory 5-section plain-language report. Use when initializing
   a new or existing project with this architecture, resuming work in a repo with AGENTS.md and
   context/CURRENT.md, or orchestrating GrillMe, research, spec freeze, dispatch, sync, collect
   and doctor across AI agents.
@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.3.0**（对应项目基线 v1.0.12）。变更记录见文末。
+**当前版本：v1.4.0**（对应项目基线 v1.0.13）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -91,6 +91,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.4.0 | 2026-12-24 | 门禁与健壮性收敛：`Get-TaskUserDoc` 把显式空串与缺失字段统一按缺失拦截（修复 `"user_doc": ""` 被当作 `N/A` 绕过的漏洞）；`doctor` 第 6 项纳入 `README.md`、`docs/小白操作手册.md`，并预检两份共享文档的 `AUTO-USER-DOCS-*` 标记区块与现存分片格式；`orchestrate.ps1` 全部外部命令（`git` 与 `cmd /c`）统一走 `Invoke-QuietNative`，消除 PowerShell 5.1 Stop 模式下 stderr 误炸停；模板 `context/CURRENT.md` 版本行改为「首次 `tag` 后自动写入」，不再写死 `v1.0.0`；SKILL 描述修正为 9 项体检 |
 | 1.3.0 | 2026-12-18 | 修复配套文档导致并行任务白名单冲突破坏并行：`README.md` 与 `docs/小白操作手册.md` 改为由 `collect` 从 `docs/user-docs/*.md` 任务分片自动汇总，禁止写入任务白名单；任务卡 `TASK-CONFIG` 新增必填 `user_doc` 字段；`dispatch` 校验 `user_doc` 路径与白名单、拒绝共享文档，`collect` 合并前预检分片与汇总标记、合并后自动汇总并同提交提交；模板自带两份共享文档与 `docs/user-docs/` 目录；`writing-task-cards` 升 1.3、`verification-before-done` 升 1.4、`diagnosing-flow` 升 1.3，`INDEX` 升 1.5；模板决策追加 D-17 |
 | 1.2.1 | 2026-12-15 | `README.md` 纳入 `main` 可直接提交的文档放行名单（`.ai/hooks/pre-commit` 的 `is_doc` 与 `AGENTS.md` 红线 1 同步补入） |
 | 1.2.0 | 2026-12-15 | 新增 S3 技能 `freezing-spec`，技能链顺延为 S1 到 S5（`writing-task-cards` 改 S4、`verification-before-done` 改 S5）；`orchestrate.ps1`：`collect` 同提交写入 `CURRENT.md` 版本并打 tag、tag 失败阻断收尾，新增 `tag` 命令，`dispatch` 新增任务卡配置/契约/依赖归档门禁，成环直接 `BLOCKED`；`02_SPEC.md` 模板精简为依赖与许可清单；`AGENTS.md` 增加收尾读取并清空 `skill-gap.log`；模板决策追加 D-16 |

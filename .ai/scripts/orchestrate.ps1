@@ -391,7 +391,7 @@ function Remove-WorktreeSafely {
             }
         }
     }
-    git worktree remove --force $WtPath
+    Invoke-QuietNative { git worktree remove --force $WtPath } | Out-Null
 }
 
 function Get-ArchivedTaskIds {
@@ -522,7 +522,9 @@ function Get-TaskUserDoc {
     $prop = $Doc.config.PSObject.Properties["user_doc"]
     if ($null -eq $prop) { return "" }
     $val = "$($prop.Value)".Trim()
-    if ([string]::IsNullOrWhiteSpace($val) -or ($val -ieq "N/A")) { return "N/A" }
+    # 缺失字段与显式空串一律返回 ""，交给 dispatch 拦截；禁止把空串当作 N/A 放行
+    if ([string]::IsNullOrWhiteSpace($val)) { return "" }
+    if ($val -ieq "N/A") { return "N/A" }
     return ($val -replace '\\', '/')
 }
 
@@ -901,10 +903,38 @@ switch ($Command) {
             "AGENTS.md", "CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", "opencode.json",
             ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md",
             "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md",
-            "docs\03_RESEARCH.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1"
+            "docs\03_RESEARCH.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1",
+            "README.md", "docs\小白操作手册.md"
         )
         $missing = @($requiredPaths | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
-        Report-Check ($missing.Count -eq 0) "多端入口指针与核心上下文文档齐全" ("缺失: " + ($missing -join ", "))
+        # 用户文档汇总链路预检：共享文档必须带自动汇总标记，现存分片必须格式合格（提前暴露，避免拖到 collect 才拦）
+        $userDocIssues = @()
+        $readmeDoc = Join-Path $RepoRoot "README.md"
+        $guideDoc  = Join-Path $RepoRoot "docs\小白操作手册.md"
+        if (Test-Path $readmeDoc) {
+            $readmeDocRaw = Get-Content -LiteralPath $readmeDoc -Raw -Encoding UTF8
+            if ($readmeDocRaw -notmatch '(?s)<!-- AUTO-USER-DOCS-README-START -->.*?<!-- AUTO-USER-DOCS-README-END -->') {
+                $userDocIssues += "README.md 缺少 AUTO-USER-DOCS-README 标记区块"
+            }
+        }
+        if (Test-Path $guideDoc) {
+            $guideDocRaw = Get-Content -LiteralPath $guideDoc -Raw -Encoding UTF8
+            if ($guideDocRaw -notmatch '(?s)<!-- AUTO-USER-DOCS-GUIDE-START -->.*?<!-- AUTO-USER-DOCS-GUIDE-END -->') {
+                $userDocIssues += "docs/小白操作手册.md 缺少 AUTO-USER-DOCS-GUIDE 标记区块"
+            }
+        }
+        $userDocsDir = Join-Path $RepoRoot "docs\user-docs"
+        if (Test-Path $userDocsDir) {
+            foreach ($frag in @(Get-ChildItem -LiteralPath $userDocsDir -Filter "*.md" -File)) {
+                $fragChk = Test-UserDocFragment -Path $frag.FullName
+                if (-not $fragChk.Ok) { $userDocIssues += "docs/user-docs/$($frag.Name) $($fragChk.Reason)" }
+            }
+        }
+        $entryOk = ($missing.Count -eq 0 -and $userDocIssues.Count -eq 0)
+        $entryDetail = @()
+        if ($missing.Count -gt 0) { $entryDetail += ("缺失: " + ($missing -join ", ")) }
+        if ($userDocIssues.Count -gt 0) { $entryDetail += ("用户文档问题: " + ($userDocIssues -join "; ")) }
+        Report-Check $entryOk "多端入口、核心上下文与用户文档汇总齐全" ($entryDetail -join "；")
 
         # 调研冻结区：存在且至少一节课题已给出「选用」结论（AGENTS.md 红线 7 的物理支撑）
         $researchDoc = Join-Path $RepoRoot "docs\03_RESEARCH.md"
@@ -988,12 +1018,12 @@ switch ($Command) {
     }
 
     "dispatch" {
-        if (((git rev-parse --abbrev-ref HEAD).Trim()) -ne "main") {
+        if ((((Invoke-QuietNative { git rev-parse --abbrev-ref HEAD }) | Out-String).Trim()) -ne "main") {
             Write-Host "[BLOCKED] dispatch 必须在 main 分支执行，请先 git checkout main。" -ForegroundColor Red
             exit 1
         }
         # 新 Worktree 从 main 切出，未提交的 02_SPEC.md 与任务卡必须先落地
-        $dirtyDocs = (git status --porcelain -- docs/)
+        $dirtyDocs = (Invoke-QuietNative { git status --porcelain -- docs/ } | Out-String)
         if (-not [string]::IsNullOrWhiteSpace($dirtyDocs)) {
             Write-Host "[BLOCKED] docs/ 存在未提交改动，请先提交 02_SPEC.md 与任务卡再派发：" -ForegroundColor Red
             Write-Host $dirtyDocs
@@ -1183,7 +1213,7 @@ switch ($Command) {
 
                 if (-not (Test-Path $wtPath)) {
                     Write-Host "[DISPATCH] 创建并发沙盒 $id -> $wtPath ($branch)" -ForegroundColor Cyan
-                    git worktree add -b $branch $wtPath main
+                    Invoke-QuietNative { git worktree add -b $branch $wtPath main } | Out-Null
                     if ($LASTEXITCODE -ne 0) {
                         Write-Host "[ERROR] 创建 Worktree 失败，请检查 main 分支或重名分支。" -ForegroundColor Red
                         exit 1
@@ -1325,8 +1355,8 @@ $($rows -join "`n")
 
         # 自动合并：非递归调用时，对已 READY_FOR_MERGE 的任务自动跑门禁并合回 main
         if (-not $NoAutoMerge -and $readyMerge.Count -gt 0) {
-            $onMain = ((Invoke-QuietNative { git rev-parse --abbrev-ref HEAD }).Trim()) -eq "main"
-            $isClean = [string]::IsNullOrWhiteSpace((git status --porcelain))
+            $onMain = (((Invoke-QuietNative { git rev-parse --abbrev-ref HEAD }) | Out-String).Trim()) -eq "main"
+            $isClean = [string]::IsNullOrWhiteSpace((Invoke-QuietNative { git status --porcelain } | Out-String))
             if ($onMain -and $isClean) {
                 Write-Host "[AUTO] sync 巡检发现 $($readyMerge.Count) 个待合并任务，开始自动合并..." -ForegroundColor Magenta
                 Invoke-AutoMergeReady -ReadyIds $readyMerge
@@ -1355,11 +1385,11 @@ $($rows -join "`n")
         $id = $TargetTaskId.ToUpper()
 
         # 门禁 0：主仓库状态核验
-        if (((git rev-parse --abbrev-ref HEAD).Trim()) -ne "main") {
+        if ((((Invoke-QuietNative { git rev-parse --abbrev-ref HEAD }) | Out-String).Trim()) -ne "main") {
             Write-Host "[BLOCKED] 主仓库不在 main 分支，请先 git checkout main。" -ForegroundColor Red
             exit 1
         }
-        if (-not [string]::IsNullOrWhiteSpace((git status --porcelain))) {
+        if (-not [string]::IsNullOrWhiteSpace((Invoke-QuietNative { git status --porcelain } | Out-String))) {
             Write-Host "[BLOCKED] 主仓库 main 分支存在未提交改动，请先处理干净。" -ForegroundColor Red
             exit 1
         }
@@ -1381,7 +1411,7 @@ $($rows -join "`n")
         }
 
         # 门禁 1：检查沙盒是否有漏提交的文件
-        $wtDirty = git -C $wtPath status --porcelain
+        $wtDirty = (Invoke-QuietNative { git -C $wtPath status --porcelain } | Out-String)
         if (-not [string]::IsNullOrWhiteSpace($wtDirty)) {
             Write-Host "[BLOCKED] 沙盒 '$wtPath' 有未提交改动，拒绝合并以防丢代码：" -ForegroundColor Red
             Write-Host $wtDirty
@@ -1414,7 +1444,7 @@ $($rows -join "`n")
 
         # 门禁 3：物理文件白名单硬核查（防越界重构）
         Write-Host "[1/6] 正在执行文件白名单物理核查..." -ForegroundColor Cyan
-        $wtBranch = ((git -C $wtPath rev-parse --abbrev-ref HEAD).Trim())
+        $wtBranch = (((Invoke-QuietNative { git -C $wtPath rev-parse --abbrev-ref HEAD }) | Out-String).Trim())
         if ($wtBranch -ne $branch) {
             Write-Host "[BLOCKED] 沙盒当前分支为 '$wtBranch'，与任务卡声明的 '$branch' 不一致，拒绝合并！" -ForegroundColor Red
             exit 1
@@ -1432,7 +1462,7 @@ $($rows -join "`n")
                 [void]$allowed.Add($norm)
             }
         }
-        $diffOut = @(git -c core.quotepath=false diff --name-only --no-renames "main...$branch")
+        $diffOut = @(Invoke-QuietNative { git -c core.quotepath=false diff --name-only --no-renames "main...$branch" })
         if ($LASTEXITCODE -ne 0) {
             Write-Host "[BLOCKED] 核验分支差异失败（git diff 退出码 $LASTEXITCODE），拒绝合并！" -ForegroundColor Red
             exit 1
@@ -1455,7 +1485,7 @@ $($rows -join "`n")
             Write-Host "[2/6] 正在沙盒内重跑验收命令以防 AI 幻觉: $($doc.config.verify_cmd)" -ForegroundColor Cyan
             Push-Location $wtPath
             try {
-                cmd /c $doc.config.verify_cmd
+                Invoke-QuietNative { cmd /c $doc.config.verify_cmd }
                 if ($LASTEXITCODE -ne 0) {
                     Write-Host "[BLOCKED] 验收命令实测失败（退出码 $LASTEXITCODE），已拦截合并！请退回子会话修复。" -ForegroundColor Red
                     exit 1
@@ -1539,7 +1569,7 @@ $($rows -join "`n")
 
         # 步骤 5：Squash Merge 回 main + 二次集成冒烟预检
         Write-Host "[3/6] 正在将 '$branch' Squash Merge 回 main..." -ForegroundColor Cyan
-        git merge --squash $branch
+        Invoke-QuietNative { git merge --squash $branch } | Out-Null
         if ($LASTEXITCODE -ne 0) {
             Write-Host "[CONFLICT] 自动合并发生冲突！请手动解决冲突，或执行 git reset --hard HEAD 回退。" -ForegroundColor Red
             exit 1
@@ -1547,7 +1577,7 @@ $($rows -join "`n")
 
         if (-not [string]::IsNullOrWhiteSpace($SmokeTestCmd)) {
             Write-Host "[4/6] 正在 main 上执行集成冒烟防漂移检测: $SmokeTestCmd" -ForegroundColor Cyan
-            cmd /c $SmokeTestCmd
+            Invoke-QuietNative { cmd /c $SmokeTestCmd }
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "[SMOKE FAILED] 合并后主干冒烟失败！已中止提交，保留冲突现场供排查（若需撤回请运行 git reset --hard HEAD）。" -ForegroundColor Red
                 exit 1
@@ -1593,13 +1623,13 @@ $($rows -join "`n")
         $allowText = ($allowLines -join "`n") + "`n"
         [IO.File]::WriteAllText($allowlistFile, $allowText, (New-Object Text.UTF8Encoding($false)))
 
-        git add docs/
-        if (Test-Path (Join-Path $RepoRoot "README.md")) { git add README.md }
-        if (Test-Path $SessionLogFile) { git add context/SESSION_LOG.md }
-        git add context/CURRENT.md
+        Invoke-QuietNative { git add docs/ } | Out-Null
+        if (Test-Path (Join-Path $RepoRoot "README.md")) { Invoke-QuietNative { git add README.md } | Out-Null }
+        if (Test-Path $SessionLogFile) { Invoke-QuietNative { git add context/SESSION_LOG.md } | Out-Null }
+        Invoke-QuietNative { git add context/CURRENT.md } | Out-Null
         $env:AI_SQUASH_MERGE = "1"
         try {
-            git commit -m "feat($id): $($doc.title) [门禁通过并已归档]"
+            Invoke-QuietNative { git commit -m "feat($id): $($doc.title) [门禁通过并已归档]" }
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "[ERROR] 提交被 pre-commit 拦截，请检查输出。" -ForegroundColor Red
                 exit 1
@@ -1615,7 +1645,7 @@ $($rows -join "`n")
 
         Write-Host "[6/6] 正在安全卸载依赖联接并清理沙盒与临时分支..." -ForegroundColor Cyan
         Remove-WorktreeSafely -WtPath $wtPath
-        git branch -D $branch
+        Invoke-QuietNative { git branch -D $branch } | Out-Null
 
         & $PSCommandPath sync -NoAutoMerge
         Write-Host "[DONE] 任务 $id 全流程闭环交付完成！" -ForegroundColor Green
@@ -1630,7 +1660,7 @@ $($rows -join "`n")
             Write-Host "[BLOCKED] tag 必须在 main 分支执行，请先 git checkout main。" -ForegroundColor Red
             exit 1
         }
-        if (-not [string]::IsNullOrWhiteSpace((git status --porcelain))) {
+        if (-not [string]::IsNullOrWhiteSpace((Invoke-QuietNative { git status --porcelain } | Out-String))) {
             Write-Host "[BLOCKED] 主仓库存在未提交改动，请先提交后再运行 tag。" -ForegroundColor Red
             exit 1
         }
@@ -1653,8 +1683,8 @@ $($rows -join "`n")
         }
         if ($vm.Groups[1].Value -ne $nextTag) {
             [void](Update-CurrentVersionFile -Tag $nextTag)
-            git add context/CURRENT.md
-            git commit -m "chore(release): 当前版本号更新至 $nextTag"
+            Invoke-QuietNative { git add context/CURRENT.md } | Out-Null
+            Invoke-QuietNative { git commit -m "chore(release): 当前版本号更新至 $nextTag" }
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "[ERROR] 提交 CURRENT.md 版本号失败，请检查 pre-commit 输出。" -ForegroundColor Red
                 exit 1
@@ -1677,8 +1707,8 @@ $($rows -join "`n")
         if ($confirm -ne "y" -and $confirm -ne "Y") { exit 0 }
 
         Remove-WorktreeSafely -WtPath $wtPath
-        $branches = @(git branch --list "feat/$id" "feat/$id-*") | ForEach-Object { $_.Trim().TrimStart('*').Trim() } | Where-Object { $_ -ne "" }
-        foreach ($b in $branches) { git branch -D $b }
+        $branches = @(Invoke-QuietNative { git branch --list "feat/$id" "feat/$id-*" }) | ForEach-Object { "$_".Trim().TrimStart('*').Trim() } | Where-Object { $_ -ne "" }
+        foreach ($b in $branches) { Invoke-QuietNative { git branch -D $b } | Out-Null }
         Write-Host "[DONE] 任务 $id 沙盒与分支已安全清理。`n" -ForegroundColor Green
         & $PSCommandPath sync -NoAutoMerge
     }

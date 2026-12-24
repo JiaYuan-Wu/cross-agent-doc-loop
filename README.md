@@ -16,10 +16,10 @@
 | 项目宪法与多端入口 | `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`.cursor/rules/` 等 | 同一套规则可被不同 AI 编码工具读取 |
 | 跨 Agent 热状态 | `context/CURRENT.md`、`context/DECISIONS.md`、`context/SESSION_LOG.md`、`context/ENV.md` | 上下文压缩或换会话后按固定顺序恢复事实 |
 | 流程技能接力 | `.ai/skills/INDEX.md` 与 6 个 `SKILL.md` | S1 需求拷问 → S2 开源调研 → S3 契约冻结 → S4 拆任务卡 → S5 完成前核验，S0 为故障诊断 |
-| 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 七个命令 |
+| 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 与 `help` 八个命令 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
-| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文、入口、调研区、技能库与版本号一致性 |
+| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文、入口、用户文档汇总、调研区、技能库与版本号一致性 |
 | 用户文档分片与自动汇总 | `docs/user-docs/` 与两份共享文档的自动标记区块 | 用户可见改动写任务专属分片，任务卡 `user_doc` 填分片路径；`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 并同提交落 `main`，共享文档不写进白名单，并行任务不再互相冲突 |
 | 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 39 个文件骨架（含 `README.md`、`docs/小白操作手册.md` 与 `docs/user-docs/` 分片目录） |
 

@@ -122,7 +122,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印全部命令的简明用法 | 无 |
-| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 9 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口、`03_RESEARCH.md` 冻结区、技能库索引与元数据、`CURRENT.md` 版本号与主干最高 tag 一致；尚无 tag 时跳过第 9 项） | 无 |
+| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 9 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`、入口与用户文档汇总、`03_RESEARCH.md` 冻结区、技能库索引与元数据、`CURRENT.md` 版本号与主干最高 tag 一致；尚无 tag 时跳过第 9 项） | 无 |
 | `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，依次过任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、禁止包含共享汇总文档、`verify_cmd` 非空、`user_doc` 必填且路径规范并写入白名单、`depends_on` 已归档）、契约门禁与调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，非 `fix/*` 任务要求 `docs/02_SPEC.md` 已冻结 |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 预检并自动汇总用户文档分片到 `README.md` 与 `docs/小白操作手册.md` -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
@@ -147,7 +147,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 - `TASK-CONFIG.user_doc` 非 `"N/A"` 时，合并前校验路径规范、已写入 `whitelist`、沙盒分片包含一级标题与 `## README 摘要`、`## 小白操作手册` 两节且非空，现存分片均可解析，`README.md` 与 `docs/小白操作手册.md` 均含自动汇总标记；任一失败拒绝合并。
 - Squash 合并后、提交前扫描 `docs/user-docs/*.md` 重写两处自动标记区块（`AUTO-USER-DOCS-README-START/END` 与 `AUTO-USER-DOCS-GUIDE-START/END`），随同一提交落 `main`。
-- `user_doc` 缺失或为 `"N/A"` 时跳过汇总；白名单包含 `docs/user-docs/` 分片但未填 `user_doc` 会被拦截。
+- `user_doc` 为 `"N/A"` 时跳过汇总；缺失或为空串会被 `dispatch` 拦截，禁止把空串当作 `"N/A"` 放行；白名单包含 `docs/user-docs/` 分片但未填 `user_doc` 会被拦截。
 
 **提交与 `pre-commit` 钩子的协作机制**：脚本在 Commit 前设置 `AI_SQUASH_MERGE=1`，并将门禁 3 核验的真实 Git 路径以纯 LF 写入 `.ai/logs/.squash_allowlist`。钩子同时校验变量与白名单才放行。任何分支统一拦截新增/修改密钥文件（`.env`、`*.key`、`*.pem` 等），删除密钥清理予以放行；在 `main` 用 `--no-renames -z` NUL 分隔读取暂存路径，并在提交 `docs/` 或 Squash 合并未含 `context/CURRENT.md` 时打印黄色软提醒。
 
@@ -184,7 +184,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 ### 7. 健壮性约定
 - 归档区历史同号任务会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除，防止跨迭代复用 `T01` 时提前解锁下游。
-- `sync` 先用 `git show-ref` 校验分支存在；外部命令统一走 `Invoke-QuietNative` 防止 PowerShell 5.1 `Stop` 模式因 stderr 误炸停。
+- `sync` 先用 `git show-ref` 校验分支存在；`orchestrate.ps1` 内全部外部命令（`git`、`cmd /c`）统一走 `Invoke-QuietNative`，防止 PowerShell 5.1 `Stop` 模式因 stderr 误炸停。
 - `.gitattributes` 锁定 `.ai/hooks/pre-commit` 为 `eol=lf`。
 - `Update-ProjectMap` 通过 `<!-- MAP-TABLE-START -->` / `<!-- MAP-TABLE-END -->` 锚点局部更新表格，单元格统一单反斜杠转义竖线并压平换行。
 - **自动冲突分组**：`dispatch` 调用 `Get-ParallelGroups`，贪心分波。同波内白名单文件零重叠且无相互 `depends_on` 依赖，可并行；冲突排到后续波次。`dispatch` 先校验所有 `depends_on` 目标必须已归档，未满足直接 `BLOCKED` 并提示改 `WAITING`；成环同样 `BLOCKED`，不存在降级并行。并行任务不得把 `README.md` 或 `docs/小白操作手册.md` 写入白名单；用户可见改动写各自的 `docs/user-docs/` 分片，由 `collect` 自动汇总，所以共享文档不再导致并行任务互相冲突。

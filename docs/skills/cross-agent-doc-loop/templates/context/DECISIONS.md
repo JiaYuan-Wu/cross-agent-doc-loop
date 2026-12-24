@@ -88,3 +88,12 @@
 - **结论**：`README.md` 与 `docs/小白操作手册.md` 是共享汇总文档，禁止写进任务 `whitelist`。改动用户可见能力的任务在 `docs/user-docs/<slug>.md` 写功能分片（一级标题 + `## README 摘要` + `## 小白操作手册` 两个非空章节），并把分片路径同时写入 `whitelist` 与 `TASK-CONFIG.user_doc`；纯内部改动 `user_doc` 填 `"N/A"`。`dispatch` 配置门禁校验 `user_doc` 必填、路径规范、已入白名单，并拒绝白名单包含共享汇总文档；`collect` 合并前校验分片与自动汇总标记，合并后扫描全部分片重写两处自动标记区块并随同一次提交落 `main`。
 - **原因**：若每个用户可见任务都修改 `README.md` 与 `docs/小白操作手册.md` 并把它们写进白名单，所有任务的白名单必然重叠，`dispatch` 只能把它们串行派发，并行能力失效。分片文件天然按功能隔离，汇总由 `collect` 串行执行，文档随任务同提交更新，同时恢复并行。
 - **边界**：`collect` 对 `user_doc` 缺失的旧任务卡按 `"N/A"` 兼容跳过；模板自带两份共享文档与自动汇总标记；标记区块内容由 `collect` 生成，禁止手改。
+
+## D-18：门禁与健壮性收敛（空串绕过、doctor 用户文档预检、外部命令统一包裹）
+- **结论**：
+  1. `Get-TaskUserDoc` 对缺失字段与显式空串/空白统一返回 `""`，由 `dispatch` 按「缺少 user_doc 字段」拦截，不再把空串当 `"N/A"` 放行。
+  2. `doctor` 第 6 项纳入 `README.md` 与 `docs/小白操作手册.md`，并预检两份共享文档的 `AUTO-USER-DOCS-*` 标记区块与 `docs/user-docs/` 现存分片格式，问题提前暴露，仍保持 9 项体检。
+  3. `orchestrate.ps1` 内全部外部命令（`git`、`cmd /c`）统一经 `Invoke-QuietNative` 执行，需要文本结果的一律 `Out-String` 收敛类型。
+  4. 模板 `context/CURRENT.md` 版本行说明改为「首次 `tag` 后由脚本自动改写」，不再暗示初始化后已存在 `v1.0.0` 基线。
+- **原因**：`user_doc: ""` 能绕过必填门禁；共享文档或分片损坏时 `doctor` 全 PASS 直到 `collect` 才被拦，反馈太晚；PowerShell 5.1 `Stop` 模式下外部命令写 stderr 会升级为终止异常，未包裹的 `git`/`cmd /c` 调用在正常流程中存在中途炸停隐患。
+- **边界**：`collect` 侧保持空 `user_doc` 与 `"N/A"` 等价的历史兼容（白名单含分片仍被预检拦截）；本改动对应技能 `v1.4.0`。

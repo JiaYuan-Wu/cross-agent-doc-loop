@@ -3,9 +3,9 @@
 > 本文件纳入 Git 版本控制，**严格控制在 100 行以内**。任何 Agent 开始开发前必须先读本文件，结束主会话或归档任务时必须同步更新。
 > **上下文压缩或重启后的恢复入口**：本文件 + `context/SESSION_LOG.md` 最近 2 条 + 当前任务卡 `HANDOVER`；规则有分歧查 `context/DECISIONS.md`，命中阶段重读对应 `.ai/skills/*/SKILL.md` 全文。磁盘文档是唯一事实来源，禁止仅凭摘要动手。
 
-- **最后更新**：2026-12-18
+- **最后更新**：2026-12-24
 - **当前分支**：`main`
-- **当前版本 tag**：`v1.0.12`（版本号只认 main 主干，每次改动落 main 都必须递增）
+- **当前版本 tag**：`v1.0.13`（版本号只认 main 主干，每次改动落 main 都必须递增）
 - **所处阶段**：阶段 0 完成；配套文档规范已先行落定，业务开发尚未启动
 
 ## 1. 当前结论与已实现状态
@@ -16,12 +16,13 @@
 - **新增证据采集脚本** `.ai/scripts/research-probe.ps1`：一次拉取多个仓库的 Star、License、最近提交与归档状态，直接输出可粘贴的横排对比表。已解决本地代理返回 403 的问题，策略为「先绕过代理直连，失败回退系统代理」。
 - `doctor` 扩为 9 项，新增技能库索引与元数据一致性检查，以及 `context/CURRENT.md` 版本号必须等于主干最高 `vX.Y.Z` tag 的检查（尚无 tag 时跳过第 9 项）。
 - **上下文压缩恢复规程已写入规范**：`AGENTS.md` 角色 A 唤醒第 1 步与角色 B 状态声明均要求压缩或重启后重读 `CURRENT.md`、`SESSION_LOG.md` 最近 2 条、任务卡 `HANDOVER` 与命中的 `SKILL.md` 全文，禁止仅凭摘要动手。
-- **项目骨架已回灌 loop 技能**：`cross-agent-doc-loop` 技能 `templates/` 现携带同一套 `AGENTS.md`、调度引擎、钩子、技能库与 `docs/03_RESEARCH.md`（内置 `RC-00` 基线课题），技能现为 `v1.1.4`。新项目跑一次 `init-project.ps1` 即得同样骨架；本轮在无 tag 临时仓库实测 `doctor` 9 项全 PASS（第 9 项跳过），调研门禁双向生效。
+- **项目骨架已回灌 loop 技能**：`templates/` 与本项目同源，新项目跑一次 `init-project.ps1` 即得同一套骨架（当前 39 文件，含 `README.md`、`docs/小白操作手册.md` 与 `docs/user-docs/`）；技能现为 `v1.4.0`。
 - **本地垃圾自动回收已就绪**：`sync` 每次巡检结束按 7 天保留期清理超期日志、旧备份、孤儿与废弃沙盒、已合并且已归档的分支、被 `.gitignore` 忽略的构建缓存；活跃任务沙盒与未合并分支永不回收。`gc` 预览，`gc -Apply` 立即执行，`sync -NoGC` 关闭当次自动回收。
-- **流程闭环加固（本轮，D-16）**：① `collect` 在合并提交内同步写入 `CURRENT.md` 新版本号并打同号 tag，tag 失败即阻断收尾；新增 `orchestrate.ps1 tag` 供主会话直接提交后补写版本并打 tag，消除版本互锁；② `dispatch` 新增任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、`verify_cmd` 非空）、契约门禁（非 `fix/*` 要求 `02_SPEC.md` 无「待填写」且三节有内容）、依赖归档门禁，成环直接 `BLOCKED`；③ `02_SPEC.md` 模板去掉重复调研段，改为依赖与许可清单；④ 主会话收尾读取并清空 `.ai/logs/skill-gap.log`。
-- **模板端到端实测完成**：临时仓库实测 `init-project.ps1` 部署 36 文件 + `doctor` 9 项 PASS；`collect` 全流程（白名单/验收/归档/解锁/更新 CURRENT/打 tag/清沙盒）通过；`tag` 命令两条路径与幂等通过；`fix/*` 豁免契约与调研门禁通过；临时目录已清理。上游技能 `cross-agent-doc-loop` 升 `v1.2.0`。
-- **公开发布整理**：`cross-agent-doc-loop` 技能包完整副本放入 `docs/skills/cross-agent-doc-loop/`（技能升 `v1.2.1`，`README.md` 补入 `pre-commit` 与 `AGENTS.md` 的 main 文档放行名单）；`context/` 中的本机路径与用户名已脱敏；首版 `README.md`、`docs/小白操作手册.md` 已建立；项目已推送至 GitHub 公开仓库 `JiaYuan-Wu/cross-agent-doc-loop`。
-- **用户文档分片与自动汇总（本轮，D-18）**：修复「每个用户可见任务都要改 `README.md` 与 `docs/小白操作手册.md` 导致白名单重叠、任务全部串行」的缺陷。共享文档改为禁入 `whitelist`，任务只写自己的分片 `docs/user-docs/<slug>.md` 并在任务卡填 `user_doc` 字段（纯内部改动填 `N/A`），`collect` 合并时扫描全部分片自动重写两份共享文档的 `AUTO-USER-DOCS-*` 标记区块并同提交落 `main`；`dispatch` 与 `collect` 双向拦截共享文档入白名单，合并前预检全部分片格式阻断半归档。上游技能升 `v1.3.0`，模板 39 文件，技能副本已重建。
+- **流程闭环加固（D-16）**：① `collect` 在合并提交内同步写入 `CURRENT.md` 新版本号并打同号 tag，tag 失败即阻断收尾；新增 `orchestrate.ps1 tag` 供主会话直接提交后补写版本并打 tag，消除版本互锁；② `dispatch` 新增任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、`verify_cmd` 非空）、契约门禁（非 `fix/*` 要求 `02_SPEC.md` 无「待填写」且三节有内容）、依赖归档门禁，成环直接 `BLOCKED`；③ `02_SPEC.md` 模板去掉重复调研段，改为依赖与许可清单；④ 主会话收尾读取并清空 `.ai/logs/skill-gap.log`。
+- **模板端到端实测完成**：临时仓库实测 `init-project.ps1` 部署 39 文件 + `doctor` 9 项 PASS；`collect` 全流程（白名单/验收/归档/解锁/更新 CURRENT/打 tag/清沙盒）通过；`tag` 命令两条路径与幂等通过；`fix/*` 豁免契约与调研门禁通过；临时目录已清理。
+- **公开发布整理**：`cross-agent-doc-loop` 技能包完整副本放入 `docs/skills/cross-agent-doc-loop/`（`README.md` 补入 `pre-commit` 与 `AGENTS.md` 的 main 文档放行名单）；`context/` 中的本机路径与用户名已脱敏；首版 `README.md`、`docs/小白操作手册.md` 已建立；项目已推送至 GitHub 公开仓库 `JiaYuan-Wu/cross-agent-doc-loop`。
+- **用户文档分片与自动汇总（D-18）**：修复「每个用户可见任务都要改 `README.md` 与 `docs/小白操作手册.md` 导致白名单重叠、任务全部串行」的缺陷。共享文档改为禁入 `whitelist`，任务只写自己的分片 `docs/user-docs/<slug>.md` 并在任务卡填 `user_doc` 字段（纯内部改动填 `N/A`），`collect` 合并时扫描全部分片自动重写两份共享文档的 `AUTO-USER-DOCS-*` 标记区块并同提交落 `main`；`dispatch` 与 `collect` 双向拦截共享文档入白名单，合并前预检全部分片格式阻断半归档。
+- **门禁与健壮性收敛（本轮，D-19）**：① `Get-TaskUserDoc` 把显式空串与缺失字段统一按缺失拦截，堵住 `"user_doc": ""` 被当作 `N/A` 绕过的漏洞；② `doctor` 第 6 项纳入 `README.md`、`docs/小白操作手册.md`，并预检共享文档的 `AUTO-USER-DOCS-*` 标记区块与现存分片格式；③ `orchestrate.ps1` 全部外部命令（`git` 与 `cmd /c`）统一走 `Invoke-QuietNative`，消除 PowerShell 5.1 Stop 模式下 stderr 误炸停；④ 同步修正模板版本行说明、项目手册示例版本占位与 README 命令数量。上游技能升 `v1.4.0`。
 
 ## 2. 当前存在的问题与待办
 - **真实业务全流程未跑**：`dispatch` 与 `collect` 的门禁已用临时任务卡双向实测（候选不足拦截退出码 1、三候选放行退出码 0，沙盒与分支已清理），仍未用真实业务任务跑通端到端。
@@ -44,7 +45,7 @@
 - **多会话并行规范**：`100%`（AGENTS.md 第四节 + 脚本三项机制）
 - **流程技能库与接力契约**：`100%`（6 个技能 + 索引 + S1 到 S5 串联 + S0 诊断技能）
 - **开源调研阶段与结构门禁**：`100%`（模板、RC-01、候选数量校验、采集脚本、doctor 第 7 至第 9 项）
-- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能 `v1.2.0`，新项目 36 文件部署实测 + 全链路冒烟通过）
+- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能现为 `v1.4.0`，新项目 39 文件部署实测 + 全链路冒烟通过）
 - **版本闭环与派发门禁**：`100%`（`collect` 同提交写版本并打 tag、`tag` 命令、配置/契约/依赖门禁，均已临时仓库实测）
 - **抗压缩与热状态一致性**：`100%`（压缩恢复规程写入 `AGENTS.md`；doctor 第 9 项校验 `CURRENT.md` 版本号与主干最高 tag 一致，正反与无 tag 跳过三向实测）
 - **垃圾回收与磁盘治理**：`100%`（`gc` 预览/执行 + `sync` 自动回收 + 活跃资源与未合并分支保护）

@@ -122,3 +122,12 @@
   - `dispatch` 配置门禁新增：白名单含共享文档拦截、`user_doc` 缺失 / 路径不合规 / 未写入 `whitelist` 拦截；`collect` 门禁 3 拒绝共享文档，合并前预检全部分片格式与两处标记区块存在性，失败直接 `exit 1` 防半归档。
   - `Get-TaskUserDoc` 对缺失字段返回空串，`collect` 侧把空值按 `"N/A"` 兼容旧任务卡，不阻断历史任务合并。
   - 上游技能同步改造：模板新增 `README.md`、`docs/小白操作手册.md`、`docs/user-docs/.gitkeep`（模板 36 变 39 文件），`writing-task-cards` 升 1.3、`verification-before-done` 升 1.4、`diagnosing-flow` 升 1.3、`INDEX.md` 升 1.5，技能升 `v1.3.0`（对应项目 `v1.0.12`）。
+
+## D-19：门禁与健壮性收敛（空串绕过、doctor 用户文档预检、外部命令统一包裹）
+- **结论**：
+  1. `Get-TaskUserDoc` 对缺失字段与显式空串/空白一视同仁返回 `""`，由 `dispatch` 按「缺少 user_doc 字段」拦截，不再把空串当 `"N/A"` 放行。
+  2. `doctor` 第 6 项纳入 `README.md` 与 `docs/小白操作手册.md`，并预检两份共享文档的 `AUTO-USER-DOCS-*` 标记区块与 `docs/user-docs/` 现存分片格式（复用 `Test-UserDocFragment`），提前暴露问题，不改变 9 项体检数量。
+  3. `orchestrate.ps1` 内全部外部命令（`git`、`cmd /c`）统一经 `Invoke-QuietNative` 执行，`git status`/`rev-parse` 等需要文本结果的一律 `Out-String` 收敛类型。
+  4. 模板 `context/CURRENT.md` 版本行说明改为「首次 `tag` 后由脚本自动改写」；项目 `README.md` 命令数改为八个（补 `help`）；`docs/小白操作手册.md` 报错示例改为 `<旧版本>`/`<新版本>` 占位，避免每次升版本后示例过期；`context/CURRENT.md` 清理过期版本号、「36 文件」与重复「本轮」。
+- **原因**：`user_doc: ""` 能绕过必填门禁；共享文档或分片损坏时 `doctor` 全 PASS 直到 `collect` 才被拦，反馈太晚；PowerShell 5.1 `Stop` 模式下外部命令写 stderr 会升级为终止异常，未包裹的 `git worktree add`/`git merge`/`cmd /c verify_cmd` 等在正常流程中存在中途炸停隐患；文档里硬编码的旧版本号会造成事实漂移。
+- **边界**：`collect` 侧继续保持空 `user_doc` 与 `N/A` 等价的历史兼容（白名单含分片仍被预检拦截）；doctor 仍为 9 项；LICENSE、`SESSION_LOG.md` 归档上限、`.gitattributes` 通用换行规则与拆分脚本属观察项，本轮不改；上游技能升 `v1.4.0`（对应项目 `v1.0.13`）。
