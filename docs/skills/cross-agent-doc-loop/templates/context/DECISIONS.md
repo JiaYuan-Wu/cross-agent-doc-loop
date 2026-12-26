@@ -117,3 +117,14 @@
 - **原因**：原 `drop` 只问一次 `y` 就 `git worktree remove --force` 并 `git branch -D`，未提交改动与未合并提交会静默丢失；原 `gc` 对未注册目录直接删除，无法核验其中是否有未提交内容；`gc` 回收 worktree 时直接强制删除，未解除 `node_modules` 等 Junction，可能误伤主仓库依赖。
 - **补充**：`tag` 命令抽出 `Update-ReadmeVersion`，无论 `CURRENT.md` 是脚本改写还是主会话手动预写，只要 `README.md` 的「当前版本」行与新 tag 不一致就同步改写并一同暂存提交，修复手动改 `CURRENT.md` 后 `tag` 只打标签、留下 `README.md` 未提交改动导致下一次 `tag` 被脏工作区阻断的问题。
 - **边界**：输入不匹配时直接退出且不做任何删除；`drop` 中无法通过 `git worktree remove` 移除的目录会报错退出并保留分支，不做递归强删；`gc` 孤儿目录仅在核验干净后才删；本改动对应技能 `v1.6.0`。
+
+## D-21：审查闭环与流程分级（review_required 门禁、两阶段审查、系统化调试、规模分级）
+- **结论**：
+  1. 任务卡 `TASK-CONFIG` 新增可选布尔字段 `review_required`（默认 `false`）；`dispatch` 校验其必须为布尔值，并在 `true` 时的派发口令追加审查要求提示。
+  2. `collect` 新增门禁 2.5：`review_required: true` 时要求 `HANDOVER` 的 `review_spec` 与 `review_quality` 均为 `PASS` 且 `review_notes` 非空，否则 `BLOCKED` 并给出补写指引；`false` 时不拦。
+  3. `verification-before-done` 升 1.5：新增第 0 步 TDD 最小循环（先失败测试再最小实现，非测试类任务须说明理由）与第 4 步两阶段审查（规格符合度 + 代码质量），`HANDOVER` 增加 `review_spec`/`review_quality`/`review_notes` 字段。
+  4. `diagnosing-flow` 升 1.4：新增实现层 bug 系统化四阶段（复现、假设、单变量验证、收敛）与「同一问题连续修复 3 次失败必须停下回契约层复查」上限，补充两条新门禁报错对照。
+  5. `writing-task-cards` 升 1.4：必填字段表增 `review_required` 判断标准；`INDEX` 升 1.6 同步三个技能版本与 S4/S5 出口判据。
+  6. 规模分级：`AGENTS.md` 与 `WORKFLOW_REF.md` 增 L/M、S、XS 三级分流表，S 级小功能用 `01_INTENT` 三问清单、XS 级小 Bug 走 `fix/*` 极简任务卡，拿不准按高一级执行。
+- **原因**：机械门禁能验证「命令跑了」，却无法验证「实现符合规格且质量达标」，缺少审查记录时问题要到集成或上线才暴露；TDD 先失败再通过的顺序能防止测试永远写不出失败场景；调试连续试错会不断累积无效改动，设三次上限倒逼回到契约层；小改动走满 S1 到 S5 摩擦过大，用户容易绕过流程。
+- **边界**：`review_required` 缺省按 `false` 处理，不破坏旧任务卡；审查结论由子会话自审填写，`collect` 只校验字段取值与非空，不做语义判断；`review_notes` 为空或以套话充数仍可能漏过，由主会话收尾复盘抽查；`doctor` 仍为 9 项；本改动对应技能 `v1.7.0`。

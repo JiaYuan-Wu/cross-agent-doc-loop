@@ -2,7 +2,7 @@
 name: writing-task-cards
 description: "契约冻结（docs/02_SPEC.md）完成、需要把需求拆成可并行执行的 Txx 任务卡时必须使用。拆卡粒度、白名单划分、依赖声明全部按本技能执行。"
 stage: 4
-version: "1.3"
+version: "1.4"
 next: verification-before-done
 ---
 
@@ -58,11 +58,14 @@ next: verification-before-done
 | `whitelist` | 精确文件路径数组，同批零重叠，禁止写共享汇总文档 `README.md` 与 `docs/小白操作手册.md` |
 | `user_doc` | 必填。用户可见改动填功能分片路径（如 `docs/user-docs/login-command.md`，必须同时在 `whitelist` 中）；纯内部改动填 `"N/A"` |
 | `verify_cmd` | 可直接复制运行的完整命令，必须能在沙盒内独立跑通 |
+| `review_required` | 可选布尔值，默认 `false`。跨文件接口变化、新增或改动公共命令、数据结构变化、并发与删除逻辑填 `true`；仅内部文案、测试补充或小型修复填 `false` |
 | `TC-01` 到 `TC-03` | 分别覆盖正常主路径、边界空值、异常容错 |
+
+`review_required` 为 `true` 时，子会话交付前必须完成两阶段审查（规格符合度 + 代码质量），`HANDOVER` 的 `review_spec` 与 `review_quality` 均为 `PASS` 且 `review_notes` 非空，否则 `collect` 直接 `BLOCKED`。`dispatch` 会校验该字段类型，写成字符串或数字会被拦。
 
 `research_id` 由 `dispatch` 硬校验：填了编号但在调研报告里找不到，派发直接拦截。这条是防止「跳过调研直接开干」的物理闸门。
 
-`dispatch` 还会做任务卡配置门禁：`task_id` 唯一且格式为 `T<数字>`、`branch` 与任务编号匹配、`whitelist` 非空且不含通配或目录、`whitelist` 不含共享汇总文档、`verify_cmd` 非空、`user_doc` 必填且路径规范并写入 `whitelist`、`depends_on` 全部已归档；非 `fix/*` 任务还要求 `02_SPEC.md` 已冻结。任一不满足整批 `BLOCKED`。
+`dispatch` 还会做任务卡配置门禁：`task_id` 唯一且格式为 `T<数字>`、`branch` 与任务编号匹配、`whitelist` 非空且不含通配或目录、`whitelist` 不含共享汇总文档、`verify_cmd` 非空、`user_doc` 必填且路径规范并写入 `whitelist`、`review_required` 若出现必须为布尔值、`depends_on` 全部已归档；非 `fix/*` 任务还要求 `02_SPEC.md` 已冻结。任一不满足整批 `BLOCKED`。
 
 ### 用户文档分片（`user_doc`）
 

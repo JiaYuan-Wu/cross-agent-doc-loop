@@ -56,6 +56,7 @@
 - **判定原则**：只删「可再生成」或「已合并且已归档」的本地文件，任何 tracked 文件不进入回收范围；孤儿沙盒必须先核验 `.git` 可解析且无未提交改动，无法核验一律保留并提示；`drop` 遇到未提交改动或未合并提交时，必须输入完整指令 `DROP <Txx>` 二次确认。
 
 #### 4. 新需求启动流
+- **规模分级（先定级再选流程，强制项不得越级省略）**：L / M 级（新模块、跨文件接口、数据结构或依赖变化）走满 S1 到 S5；S 级小功能（单文件或 2 到 3 个文件、不改接口与数据结构）用 `01_INTENT` 三问清单、调研可填 `"N/A"`，`02_SPEC` 写对应小节后拆卡；XS 级小 Bug（2 个文件以内）直接走下方 `fix/*` 极简任务卡。拿不准按高一级执行。
 - **M / L 级需求**（四步串行，前一步未冻结禁止进入下一步）：
   1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：每轮提 3 到 4 个带 `[A 推荐 / B 备选 / C 自定义]` 的问题，敲定输入输出、异常兜底、Out of Scope 与 MVE，获确认后写入 `01_INTENT.md`。执行标准见 [.ai/skills/grillme/SKILL.md](.ai/skills/grillme/SKILL.md)。
   2. **开源调研与取舍 (`docs/03_RESEARCH.md`)**：先把需求涉及的能力分成「业务核心自研 / 非业务通用必须复用 / 边界模糊薄适配」三类，非业务部分必须调研 2 到 3 个候选（含至少 1 个官方或事实标准），按 8 维打分并给出取舍结论与 Plan B，冻结为 `RC-xx`。先查 `docs/PROJECT_MAP.md` 已登记能力，能复用已有依赖的不许重复引入。执行标准见 [.ai/skills/research-open-source/SKILL.md](.ai/skills/research-open-source/SKILL.md)。
@@ -72,7 +73,7 @@
 2. **状态声明**：阅读 `docs/02_SPEC.md`、本任务卡，并**只读参考** `context/DECISIONS.md` 与 `context/ENV.md`（严禁修改 `context/`）；将顶部 YAML `status` 与 `HANDOVER` JSON `"status"` 同步改为 `RUNNING`（重启时清空旧 `blockers`）。上下文压缩或重启后必须先重读上列文档与任务卡再继续。
 3. **测试驱动实现**：严格按 `whitelist` 与 `TC-01`~`TC-03` 编写代码与单测，循环运行 `verify_cmd` 至 100% 通过，并实测 MVE。
 4. **写入严格 JSON 交接回执**（YAML `status` 与 JSON `"status"` 必须一致，只走以下二选一）：
-   - **分支 A 正常完成**：双 `status` 设 `READY_FOR_MERGE`、`mve_passed: true`，如实填 `delivered_files`、`public_interface`、`mve_evidence`、`next_action`，`blockers` 留空 `""`，跨会话经验/坑点填进 `context_notes`。先跑 `git status` 确认无副产物，只暂存白名单文件与本任务卡，执行 `git commit -m "feat(Txx): 完成实现与交接回执"`。
+   - **分支 A 正常完成**：双 `status` 设 `READY_FOR_MERGE`、`mve_passed: true`，如实填 `delivered_files`、`public_interface`、`mve_evidence`、`next_action`，`blockers` 留空 `""`，跨会话经验/坑点填进 `context_notes`；任务卡 `review_required: true` 时还必须完成两阶段审查并填写 `review_spec`、`review_quality`（均为 `PASS`）与 `review_notes`（非空）。先跑 `git status` 确认无副产物，只暂存白名单文件与本任务卡，执行 `git commit -m "feat(Txx): 完成实现与交接回执"`。
    - **分支 B 遇阻退出**：双 `status` 设 `BLOCKED`、`mve_passed: false`（严禁改 true），在 `blockers` 写清卡点/退出码/已尝试修复，`next_action` 写建议动作，经验写入 `context_notes`，`delivered_files` 保持数组（无产出 `[]`），其余未产出字段留空 `""`。保存文件后**直接退出，严禁 `git commit`**。
 
 ---

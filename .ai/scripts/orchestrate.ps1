@@ -1219,6 +1219,12 @@ switch ($Command) {
                 if ([string]::IsNullOrWhiteSpace($vc)) {
                     $cardGaps += "[$idKey] verify_cmd 为空，禁止派发无法自动验收的任务"
                 }
+                if ($doc.config.PSObject.Properties.Name -contains "review_required") {
+                    $rvRaw = $doc.config.review_required
+                    if (-not ($rvRaw -is [bool])) {
+                        $cardGaps += "[$idKey] review_required 必须是布尔值 true 或 false（当前为 '$rvRaw'）"
+                    }
+                }
                 $deps = @()
                 if ($doc.config.depends_on) { $deps = @($doc.config.depends_on) }
                 foreach ($dep in $deps) {
@@ -1324,7 +1330,11 @@ switch ($Command) {
                 Init-WorktreeEnv -WtPath $wtPath
 
                 $sessionName = "$id-$($doc.title)"
-                $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md、docs/tasks/$($doc.file_name) 并只读参考 context/DECISIONS.md 与 context/ENV.md（严禁修改 context/），独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块（如有坑点或跨会话交接建议请填在 context_notes）并提交到当前分支。"
+                $reviewHint = ""
+                if ($doc.config -and ($doc.config.PSObject.Properties.Name -contains "review_required") -and $doc.config.review_required -eq $true) {
+                    $reviewHint = " 本任务 TASK-CONFIG.review_required=true，HANDOVER 必须填写 review_spec、review_quality 均为 PASS 且 review_notes 非空，否则 collect 会拦截。"
+                }
+                $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md、docs/tasks/$($doc.file_name) 并只读参考 context/DECISIONS.md 与 context/ENV.md（严禁修改 context/），独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块（如有坑点或跨会话交接建议请填在 context_notes）并提交到当前分支。" + $reviewHint
                 $dispatched += [PSCustomObject]@{ Id = $id; Session = $sessionName; Wave = $waveNo; Title = $doc.title; WtPath = $wtPath; Prompt = $prompt }
 
                 if (-not [string]::IsNullOrWhiteSpace($HeadlessAgentCmd)) {
@@ -1535,6 +1545,25 @@ $($rows -join "`n")
         if (-not $doc.handover -or $doc.handover.status -ne "READY_FOR_MERGE" -or $doc.handover.mve_passed -ne $true) {
             Write-Host "[BLOCKED] 任务 $id 的 HANDOVER JSON 缺失，或 status 不为 READY_FOR_MERGE，或 mve_passed 不为 true，拒绝合并！" -ForegroundColor Red
             exit 1
+        }
+
+        # 门禁 2.5：任务卡要求两阶段审查时，HANDOVER 必须给出审查结论与具体要点
+        $needReview = $false
+        if ($doc.config -and ($doc.config.PSObject.Properties.Name -contains "review_required")) {
+            $needReview = ($doc.config.review_required -eq $true)
+        }
+        if ($needReview) {
+            $rvSpec = ""
+            $rvQuality = ""
+            $rvNotes = ""
+            if ($doc.handover.PSObject.Properties.Name -contains "review_spec") { $rvSpec = "$($doc.handover.review_spec)".Trim().ToUpper() }
+            if ($doc.handover.PSObject.Properties.Name -contains "review_quality") { $rvQuality = "$($doc.handover.review_quality)".Trim().ToUpper() }
+            if ($doc.handover.PSObject.Properties.Name -contains "review_notes") { $rvNotes = "$($doc.handover.review_notes)".Trim() }
+            if ($rvSpec -ne "PASS" -or $rvQuality -ne "PASS" -or [string]::IsNullOrWhiteSpace($rvNotes)) {
+                Write-Host "[BLOCKED] 任务 $id 的 review_required 为 true，但 HANDOVER 审查记录不完整（要求 review_spec=PASS、review_quality=PASS 且 review_notes 非空），拒绝合并！" -ForegroundColor Red
+                Write-Host "  修复：按 .ai/skills/verification-before-done/SKILL.md 第 4 步完成两阶段审查，在沙盒任务卡 HANDOVER JSON 中补写三个字段并提交，再重跑 collect。" -ForegroundColor Yellow
+                exit 1
+            }
         }
         if ([string]::IsNullOrWhiteSpace($branch)) {
             Write-Host "[BLOCKED] 任务 $id 的 branch 字段为空，无法核验改动范围，拒绝合并！" -ForegroundColor Red
