@@ -328,6 +328,20 @@ function New-VersionTag {
 }
 
 # 把 context/CURRENT.md 的版本行改成指定 tag；行缺失返回 $false
+function Update-ReadmeVersion {
+    param([string]$Tag)
+    # README 若声明了「当前版本：`vX.Y.Z`」，同步为新 tag，避免发版后门面版本号漂移
+    $readmeFile = Join-Path $RepoRoot "README.md"
+    if (-not (Test-Path $readmeFile)) { return $false }
+    $readmeRaw = Get-Content -LiteralPath $readmeFile -Raw -Encoding UTF8
+    $readmePattern = '(当前版本[：:]\s*)`v\d+\.\d+\.\d+`'
+    if ($readmeRaw -notmatch $readmePattern) { return $false }
+    $newReadme = [regex]::Replace($readmeRaw, $readmePattern, { param($m) $m.Groups[1].Value + '`' + $Tag + '`' })
+    if ($newReadme -eq $readmeRaw) { return $false }
+    [IO.File]::WriteAllText($readmeFile, $newReadme, (New-Object Text.UTF8Encoding($false)))
+    return $true
+}
+
 function Update-CurrentVersionFile {
     param([string]$Tag)
     $curFile = Join-Path $RepoRoot "context\CURRENT.md"
@@ -337,18 +351,7 @@ function Update-CurrentVersionFile {
     if ($raw -notmatch $pattern) { return $false }
     $updated = [regex]::Replace($raw, $pattern, { param($m) $m.Groups[1].Value + '`' + $Tag + '`' })
     [IO.File]::WriteAllText($curFile, $updated, (New-Object Text.UTF8Encoding($false)))
-    # README 若声明了「当前版本：`vX.Y.Z`」，一并同步为新 tag，避免发版后门面版本号漂移
-    $readmeFile = Join-Path $RepoRoot "README.md"
-    if (Test-Path $readmeFile) {
-        $readmeRaw = Get-Content -LiteralPath $readmeFile -Raw -Encoding UTF8
-        $readmePattern = '(当前版本[：:]\s*)`v\d+\.\d+\.\d+`'
-        if ($readmeRaw -match $readmePattern) {
-            $newReadme = [regex]::Replace($readmeRaw, $readmePattern, { param($m) $m.Groups[1].Value + '`' + $Tag + '`' })
-            if ($newReadme -ne $readmeRaw) {
-                [IO.File]::WriteAllText($readmeFile, $newReadme, (New-Object Text.UTF8Encoding($false)))
-            }
-        }
-    }
+    [void](Update-ReadmeVersion -Tag $Tag)
     return $true
 }
 
@@ -390,12 +393,11 @@ function Init-WorktreeEnv {
     }
 }
 
-function Remove-WorktreeSafely {
-    param([string]$WtPath)
-    if (-not (Test-Path $WtPath)) { return }
-    # 关键安全动作：先用 rmdir 解除 Junction 映射，防止删除 Worktree 时误伤主仓库依赖
+# 关键安全动作：先用 rmdir 解除 Junction 映射，防止删除目录时误伤主仓库依赖
+function Remove-JunctionLinks {
+    param([string]$BasePath)
     foreach ($dir in $SharedDepDirs) {
-        $dst = Join-Path $WtPath $dir
+        $dst = Join-Path $BasePath $dir
         if (Test-Path $dst) {
             $item = Get-Item $dst -Force
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -403,7 +405,19 @@ function Remove-WorktreeSafely {
             }
         }
     }
-    Invoke-QuietNative { git worktree remove --force $WtPath } | Out-Null
+}
+
+function Remove-WorktreeSafely {
+    param([string]$WtPath, [switch]$Force)
+    if (-not (Test-Path $WtPath)) { return $true }
+    Remove-JunctionLinks -BasePath $WtPath
+    # 默认不带 --force：有未跟踪或未提交内容时 Git 会拒绝移除，避免静默丢代码
+    if ($Force) {
+        Invoke-QuietNative { git worktree remove --force $WtPath } | Out-Null
+    } else {
+        Invoke-QuietNative { git worktree remove $WtPath } | Out-Null
+    }
+    return (-not (Test-Path $WtPath))
 }
 
 function Get-ArchivedTaskIds {
@@ -744,8 +758,26 @@ function Invoke-GarbageCollection {
                     }
                     Add-Target $dir.FullName "废弃沙盒" "worktree"
                 } elseif (Test-Path (Join-Path $dir.FullName ".ai\scripts\orchestrate.ps1")) {
-                    # 未注册且确属本骨架产物才清理，避免误删同名用户目录
-                    Add-Target $dir.FullName "孤儿沙盒" "file"
+                    # 未注册且确属本骨架产物才考虑回收；必须先核验干净，无法核验一律保留
+                    $orphanCheckOk = $false
+                    $orphanDirty = ""
+                    if (Test-Path (Join-Path $dir.FullName ".git")) {
+                        $orphanRaw = ((Invoke-QuietNative { git -C $dir.FullName status --porcelain }) | Out-String)
+                        if ($LASTEXITCODE -eq 0) {
+                            $orphanCheckOk = $true
+                            $orphanDirty = $orphanRaw.Trim()
+                        }
+                    }
+                    if (-not $orphanCheckOk) {
+                        [void]$skips.Add("$($dir.Name)（孤儿沙盒无法核验未提交改动，保留待人工确认）")
+                        return
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($orphanDirty)) {
+                        $dirtyCount = @($orphanDirty -split '\r?\n').Count
+                        [void]$skips.Add("$($dir.Name)（孤儿沙盒有 $dirtyCount 项未提交改动，保留待人工确认）")
+                        return
+                    }
+                    Add-Target $dir.FullName "孤儿沙盒" "orphan"
                 }
             }
     }
@@ -788,8 +820,12 @@ function Invoke-GarbageCollection {
     if ($targets.Count -eq 0) {
         if (-not $Quiet) {
             $skipNote = ""
-            if ($skips.Count -gt 0) { $skipNote = "；跳过 $($skips.Count) 项活跃资源" }
+            if ($skips.Count -gt 0) { $skipNote = "；跳过 $($skips.Count) 项活跃或需人工确认的资源" }
             Write-Host "[GC] 无需回收，工程干净（保留期 $GcRetentionDays 天$skipNote）。" -ForegroundColor Green
+            if ($skips.Count -gt 0) {
+                Write-Host "[GC] 跳过项明细：" -ForegroundColor DarkCyan
+                foreach ($s in $skips) { Write-Host "  [KEEP] $s" -ForegroundColor DarkCyan }
+            }
         }
         return
     }
@@ -818,8 +854,14 @@ function Invoke-GarbageCollection {
         try {
             switch ($t.Method) {
                 "worktree" {
-                    Invoke-QuietNative { git -C $root worktree remove --force $t.Path } | Out-Null
-                    if (Test-Path -LiteralPath $t.Path) { throw "worktree remove 未生效" }
+                    $wtRemoved = Remove-WorktreeSafely -WtPath $t.Path -Force
+                    if (-not $wtRemoved) { throw "worktree remove 未生效" }
+                }
+                "orphan" {
+                    # 已核验干净的孤儿沙盒：先解除 Junction 再删除，避免误伤主仓库依赖
+                    Remove-JunctionLinks -BasePath $t.Path
+                    Remove-Item -LiteralPath $t.Path -Recurse -Force -ErrorAction Stop
+                    if (Test-Path -LiteralPath $t.Path) { throw "孤儿沙盒目录删除未生效" }
                 }
                 "branch" {
                     Invoke-QuietNative { git -C $root branch -d $t.Ref } | Out-Null
@@ -1701,7 +1743,9 @@ $($rows -join "`n")
         if (-not $tagOk) { exit 1 }
 
         Write-Host "[6/6] 正在安全卸载依赖联接并清理沙盒与临时分支..." -ForegroundColor Cyan
-        Remove-WorktreeSafely -WtPath $wtPath
+        if (-not (Remove-WorktreeSafely -WtPath $wtPath -Force)) {
+            Write-Host "[WARN] 沙盒目录未能完全移除（提交与 tag 已完成），请稍后重试 drop $id 或手动清理残留目录。" -ForegroundColor Yellow
+        }
         Invoke-QuietNative { git branch -D $branch } | Out-Null
 
         & $PSCommandPath sync -NoAutoMerge
@@ -1738,16 +1782,31 @@ $($rows -join "`n")
             Write-Host "[BLOCKED] context/CURRENT.md 缺少「- **当前版本 tag**：``vX.Y.Z``」行，请先补上该行或重跑 collect。" -ForegroundColor Red
             exit 1
         }
+        $readmeFile = Join-Path $RepoRoot "README.md"
+        $readmeBefore = ""
+        if (Test-Path $readmeFile) { $readmeBefore = Get-Content -LiteralPath $readmeFile -Raw -Encoding UTF8 }
+        $curChanged = $false
         if ($vm.Groups[1].Value -ne $nextTag) {
             [void](Update-CurrentVersionFile -Tag $nextTag)
-            Invoke-QuietNative { git add context/CURRENT.md } | Out-Null
-            if (Test-Path (Join-Path $RepoRoot "README.md")) { Invoke-QuietNative { git add README.md } | Out-Null }
+            $curChanged = $true
+        }
+        # CURRENT.md 已被手动改成新版本时也要单独核对 README，避免门面版本号残留旧值
+        [void](Update-ReadmeVersion -Tag $nextTag)
+        $readmeAfter = ""
+        if (Test-Path $readmeFile) { $readmeAfter = Get-Content -LiteralPath $readmeFile -Raw -Encoding UTF8 }
+        $readmeChanged = ($readmeAfter -ne $readmeBefore)
+        if ($curChanged -or $readmeChanged) {
+            if ($curChanged) { Invoke-QuietNative { git add context/CURRENT.md } | Out-Null }
+            if ($readmeChanged) { Invoke-QuietNative { git add README.md } | Out-Null }
             Invoke-QuietNative { git commit -m "chore(release): 当前版本号更新至 $nextTag" }
             if ($LASTEXITCODE -ne 0) {
-                Write-Host "[ERROR] 提交 CURRENT.md 版本号失败，请检查 pre-commit 输出。" -ForegroundColor Red
+                Write-Host "[ERROR] 提交版本号更新失败，请检查 pre-commit 输出。" -ForegroundColor Red
                 exit 1
             }
-            Write-Host "  [COMMIT] 已提交版本号更新: context/CURRENT.md -> $nextTag" -ForegroundColor DarkCyan
+            $changedParts = @()
+            if ($curChanged) { $changedParts += "context/CURRENT.md" }
+            if ($readmeChanged) { $changedParts += "README.md" }
+            Write-Host ("  [COMMIT] 已提交版本号更新: " + ($changedParts -join " + ") + " -> $nextTag") -ForegroundColor DarkCyan
         }
         $tagOk = New-VersionTag -Tag $nextTag -TaskId "主会话直接提交"
         if (-not $tagOk) { exit 1 }
@@ -1761,11 +1820,71 @@ $($rows -join "`n")
         }
         $id = $TargetTaskId.ToUpper()
         $wtPath = Join-Path $ParentDir "$RepoName-wt-$id"
-        $confirm = Read-Host "确认彻底销毁任务 $id 的 Worktree 沙盒与临时分支？未合并改动将丢失 (y/N)"
-        if ($confirm -ne "y" -and $confirm -ne "Y") { exit 0 }
+        $branches = @(
+            foreach ($pat in @("feat/$id", "feat/$id-*", "fix/$id", "fix/$id-*")) {
+                Invoke-QuietNative { git branch --list $pat }
+            }
+        ) | ForEach-Object { ("$_" -replace '^[\*\+\s]+', '').Trim() } | Where-Object { $_ -ne "" } | Select-Object -Unique
 
-        Remove-WorktreeSafely -WtPath $wtPath
-        $branches = @(Invoke-QuietNative { git branch --list "feat/$id" "feat/$id-*" }) | ForEach-Object { "$_".Trim().TrimStart('*').Trim() } | Where-Object { $_ -ne "" }
+        # 销毁前先盘点风险：未提交改动 + 未合并到 main 的提交；有风险必须输入完整指令二次确认
+        $dirtyLines = @()
+        $unmergedLines = @()
+        $unverifiable = $false
+        if (Test-Path $wtPath) {
+            $wtCheck = ((Invoke-QuietNative { git -C $wtPath rev-parse --is-inside-work-tree }) | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or $wtCheck -ne "true") {
+                $unverifiable = $true
+            } else {
+                $dirtyRaw = ((Invoke-QuietNative { git -C $wtPath status --porcelain }) | Out-String).Trim()
+                if (-not [string]::IsNullOrWhiteSpace($dirtyRaw)) {
+                    $dirtyLines = @($dirtyRaw -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                }
+                $wtUnmerged = ((Invoke-QuietNative { git -C $wtPath log --oneline main..HEAD }) | Out-String).Trim()
+                if (-not [string]::IsNullOrWhiteSpace($wtUnmerged)) {
+                    $unmergedLines = @($wtUnmerged -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                }
+            }
+        }
+        foreach ($b in $branches) {
+            $bUnmerged = ((Invoke-QuietNative { git log --oneline main..$b }) | Out-String).Trim()
+            if (-not [string]::IsNullOrWhiteSpace($bUnmerged)) {
+                $unmergedLines += @($bUnmerged -split '\r?\n' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            }
+        }
+        if ($unmergedLines.Count -gt 0) { $unmergedLines = @($unmergedLines | Select-Object -Unique) }
+
+        $hasRisk = ($dirtyLines.Count -gt 0) -or ($unmergedLines.Count -gt 0) -or $unverifiable
+        if ($hasRisk) {
+            Write-Host "[WARN] 任务 $id 的沙盒或分支包含以下未并入 main 的内容，销毁后无法恢复：" -ForegroundColor Yellow
+            if ($dirtyLines.Count -gt 0) {
+                Write-Host ("  未提交改动 {0} 项：" -f $dirtyLines.Count) -ForegroundColor Yellow
+                $dirtyLines | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkYellow }
+                if ($dirtyLines.Count -gt 20) { Write-Host ("    ... 其余 {0} 项未列出" -f ($dirtyLines.Count - 20)) -ForegroundColor DarkYellow }
+            }
+            if ($unmergedLines.Count -gt 0) {
+                Write-Host ("  未合并到 main 的提交 {0} 个：" -f $unmergedLines.Count) -ForegroundColor Yellow
+                $unmergedLines | Select-Object -First 10 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkYellow }
+                if ($unmergedLines.Count -gt 10) { Write-Host ("    ... 其余 {0} 个未列出" -f ($unmergedLines.Count - 10)) -ForegroundColor DarkYellow }
+            }
+            if ($unverifiable) { Write-Host "  沙盒状态无法核验（目录不是有效 Git 工作树）" -ForegroundColor Yellow }
+            Write-Host "  确认彻底销毁请输入完整指令: DROP $id" -ForegroundColor Yellow
+            $confirm = Read-Host "请输入"
+            if ($confirm -cne "DROP $id") {
+                Write-Host "[CANCEL] 输入不匹配，已取消销毁，沙盒与分支保持原样。" -ForegroundColor DarkCyan
+                exit 0
+            }
+        } else {
+            $confirm = Read-Host "确认彻底销毁任务 $id 的 Worktree 沙盒与临时分支？(y/N)"
+            if ($confirm -ne "y" -and $confirm -ne "Y") { exit 0 }
+        }
+
+        if (Test-Path $wtPath) {
+            $wtRemovedOk = Remove-WorktreeSafely -WtPath $wtPath -Force
+            if (-not $wtRemovedOk) {
+                Write-Host "[ERROR] 沙盒移除失败，临时分支保持原样，请检查后重试。" -ForegroundColor Red
+                exit 1
+            }
+        }
         foreach ($b in $branches) { Invoke-QuietNative { git branch -D $b } | Out-Null }
         Write-Host "[DONE] 任务 $id 沙盒与分支已安全清理。`n" -ForegroundColor Green
         & $PSCommandPath sync -NoAutoMerge

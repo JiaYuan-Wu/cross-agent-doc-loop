@@ -53,7 +53,7 @@
 - **回收范围**：超期 `.ai/logs/*.log` 与 `backup-*` 目录、孤儿与废弃 Worktree 沙盒、已合并且任务卡已归档的 `feat/*` / `fix/*` 分支、被 `.gitignore` 忽略的构建与测试缓存（`__pycache__`、`.pytest_cache`、`dist`、`build` 等）。
 - **永久保留**：活跃任务（`READY` / `WAITING` / `RUNNING` / `READY_FOR_MERGE` / `BLOCKED`）的沙盒与分支、未合并分支、`docs/`、`context/`、`docs/archive/`、`.ai/logs/skill-gap.log`。
 - **手动入口**：`orchestrate.ps1 gc` 只预览清单，`gc -Apply` 立即清理；`sync -NoGC` 关闭当次自动回收。
-- **判定原则**：只删「可再生成」或「已合并且已归档」的本地文件，任何 tracked 文件不进入回收范围。
+- **判定原则**：只删「可再生成」或「已合并且已归档」的本地文件，任何 tracked 文件不进入回收范围；孤儿沙盒必须先核验 `.git` 可解析且无未提交改动，无法核验一律保留并提示；`drop` 遇到未提交改动或未合并提交时，必须输入完整指令 `DROP <Txx>` 二次确认。
 
 #### 4. 新需求启动流
 - **M / L 级需求**（四步串行，前一步未冻结禁止进入下一步）：

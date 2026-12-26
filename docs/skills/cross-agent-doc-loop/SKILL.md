@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.5.0**（对应项目基线 v1.0.14）。变更记录见文末。
+**当前版本：v1.6.0**（对应项目基线 v1.0.15）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -91,6 +91,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.6.0 | 2026-12-26 | 破坏性操作安全边界：`drop` 销毁前盘点未提交改动与未合并提交，有风险时必须输入完整指令 `DROP <Txx>` 二次确认，并补齐 `fix/Txx*` 分支清理；`Remove-WorktreeSafely` 默认不带 `--force` 并返回移除结果，`collect` 与确认后的 `drop` 才强制移除；`gc` 回收孤儿沙盒前强制核验 `.git` 可解析且工作区干净，无法核验一律保留并提示，`gc` 的 worktree 回收改走安全移除并先解除 Junction，跳过项明细在无目标时也展示；分支名解析统一剥离 `git branch --list` 的 `*`/`+` 前缀，修复 worktree 尚存时分支删除静默失败；`tag` 命令在 `CURRENT.md` 已手动改为新版本时也单独核对并同步 `README.md` 后一同提交 |
 | 1.5.0 | 2026-12-24 | 最终收尾优化：新增 `docs/04_REVIEW.md` 验收复盘模板并纳入 `init-project.ps1` 必检产物（模板共 40 个文件）；`Update-CurrentVersionFile`、`collect`、`tag` 发版时同步改写 `README.md` 的「当前版本」行，`doctor` 第 9 项同步校验 `README.md` 版本与主干最高 tag 一致；`doctor` 第 8 项新增解析 `INDEX.md` 技能清单表，校验各 `SKILL.md` 版本与登记一致、技能须登记、`next` 目标须存在；`doctor` 第 5 项对 `context/SESSION_LOG.md` 超过 300 行输出 `[WARN]`（不阻断）；`.gitattributes` 统一 `* text=auto`，老项目增量补齐同步生效；`WORKFLOW_REF.md` 与模板决策 D-19 同步；`init-project.ps1` 遇到已有 `README.md` / `docs/小白操作手册.md` 且缺自动汇总标记时无损追加标记区块，修复老项目增量升级后 `doctor` 第 6 项直接失败的问题 |
 | 1.4.0 | 2026-12-24 | 门禁与健壮性收敛：`Get-TaskUserDoc` 把显式空串与缺失字段统一按缺失拦截（修复 `"user_doc": ""` 被当作 `N/A` 绕过的漏洞）；`doctor` 第 6 项纳入 `README.md`、`docs/小白操作手册.md`，并预检两份共享文档的 `AUTO-USER-DOCS-*` 标记区块与现存分片格式；`orchestrate.ps1` 全部外部命令（`git` 与 `cmd /c`）统一走 `Invoke-QuietNative`，消除 PowerShell 5.1 Stop 模式下 stderr 误炸停；模板 `context/CURRENT.md` 版本行改为「首次 `tag` 后自动写入」，不再写死 `v1.0.0`；SKILL 描述修正为 9 项体检 |
 | 1.3.0 | 2026-12-18 | 修复配套文档导致并行任务白名单冲突破坏并行：`README.md` 与 `docs/小白操作手册.md` 改为由 `collect` 从 `docs/user-docs/*.md` 任务分片自动汇总，禁止写入任务白名单；任务卡 `TASK-CONFIG` 新增必填 `user_doc` 字段；`dispatch` 校验 `user_doc` 路径与白名单、拒绝共享文档，`collect` 合并前预检分片与汇总标记、合并后自动汇总并同提交提交；模板自带两份共享文档与 `docs/user-docs/` 目录；`writing-task-cards` 升 1.3、`verification-before-done` 升 1.4、`diagnosing-flow` 升 1.3，`INDEX` 升 1.5；模板决策追加 D-17 |

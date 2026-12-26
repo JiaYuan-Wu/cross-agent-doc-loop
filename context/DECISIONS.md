@@ -143,3 +143,13 @@
   7. `init-project.ps1` 对已存在的 `README.md` 与 `docs/小白操作手册.md`，若缺少 `AUTO-USER-DOCS-*` 标记区块则只追加标记区块、不改原有内容，修复老项目增量升级后 `doctor` 第 6 项直接失败的问题。
 - **原因**：发版只改 `CURRENT.md` 必然让 `README.md` 版本号长期漂移，靠人工记忆同步不可靠；技能版本与索引登记脱节、`next` 指向已改名技能时，问题要到真正读该技能才暴露，反馈太晚；`SESSION_LOG.md` 无上限增长会持续消耗后续会话上下文预算；文档写错文件数会误导新用户。
 - **边界**：`README.md` 未写「当前版本：`vX.Y.Z`」行时同步静默跳过；`SESSION_LOG.md` 超长只提醒不阻断；`doctor` 仍为 9 项；`.gitattributes` 的 `* text=auto` 不改变已入库文件内容，只约束后续新增与规范化；上游技能升 `v1.5.0`（对应项目 `v1.0.14`）。
+
+## D-21：破坏性操作安全边界（drop 二次确认、清理去强制、孤儿沙盒先核验）
+- **结论**：
+  1. `drop` 销毁前盘点沙盒未提交改动（`git status --porcelain`）、沙盒未合并提交（`main..HEAD`）与分支未合并提交（`main..分支`，覆盖 `feat/*` 与 `fix/*`）。存在任一风险或沙盒无法核验时，打印清单并要求输入完整指令 `DROP <Txx>`（大小写敏感）才继续；无风险时保留一次 `y` 确认；输入不匹配直接退出且不做任何删除。
+  2. `Remove-WorktreeSafely` 拆出 `Remove-JunctionLinks` 并默认走不带 `--force` 的 `git worktree remove`，返回是否真正移除；只有 `collect`（已过脏检查）与二次确认后的 `drop` 才传 `-Force`。`collect` 中移除失败只告警，不撤销已完成的提交与 tag。
+  3. `gc` 回收孤儿沙盒前必须核验 `.git` 可解析且 `git status --porcelain` 为空；无法核验或有改动的一律进入 `[KEEP]` 跳过清单并打印原因。`gc -Apply` 的 worktree 回收改走 `Remove-WorktreeSafely -Force`，孤儿目录先解除 Junction 再删除；无目标时也打印跳过项明细。
+  4. 修复分支名解析：`git branch --list` 输出中的 `*`、`+` 前缀统一用正则剥离，避免 worktree 尚存时分支名带 `+ ` 导致 `git branch -D` 静默失败。
+  5. `tag` 命令抽出 `Update-ReadmeVersion`，`CURRENT.md` 被手动预写成新版本时也会单独核对 `README.md` 版本行，不一致就同步改写并与 `CURRENT.md` 一起暂存提交，修复 `README.md` 遗留未提交改动导致下一次 `tag` 被脏工作区阻断的问题。
+- **原因**：原 `drop` 一次 `y` 就强制销毁沙盒并 `git branch -D`，未提交改动与未合并提交会静默丢失；原 `gc` 对未注册目录直接删除，无法确认其中是否有未保存内容；`gc` 回收 worktree 直接强制删除且未解除 `node_modules` 等 Junction，可能误伤主仓库依赖。
+- **边界**：确认字符串大小写敏感；无风险路径仍只需 `y`；`drop` 中无法通过 `git worktree remove` 移除的目录会报错并保留分支，不做递归强删；`gc` 只回收核验干净的孤儿目录；`doctor` 仍为 9 项；上游技能升 `v1.6.0`（对应项目 `v1.0.15`）。

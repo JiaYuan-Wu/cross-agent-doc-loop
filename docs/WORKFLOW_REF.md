@@ -126,9 +126,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，依次过任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、禁止包含共享汇总文档、`verify_cmd` 非空、`user_doc` 必填且路径规范并写入白名单、`depends_on` 已归档）、契约门禁与调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令 | 主仓库在 `main`，`docs/` 无未提交改动，非 `fix/*` 任务要求 `docs/02_SPEC.md` 已冻结 |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 预检并自动汇总用户文档分片到 `README.md` 与 `docs/小白操作手册.md` -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
-| `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 确认后解除 Junction 映射并销毁指定任务沙盒与临时分支，完成后自动 `sync` | 执行后需输入 `y` 确认 |
-| `tag` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 tag` | 主会话直接提交到 `main` 后收尾：当前提交未带版本 tag 时，按主干最高 `vX.Y.Z` 取 patch 加一；若 `CURRENT.md` 版本行尚未改成新版本，自动补写并同步 `README.md` 的「当前版本」行，生成一条 `chore(release)` 收尾提交，再打新 tag | 主仓库在 `main` 且干净；当前提交已带 tag 则跳过 |
-| `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存）；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
+| `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 先盘点未提交改动与未合并到 main 的提交：有风险时列出文件清单与提交列表，要求输入完整指令 `DROP T01` 才继续；无风险时输入 `y`。确认后解除 Junction 映射并销毁指定任务沙盒与临时分支（同时覆盖 `feat/*` 与 `fix/*`），完成后自动 `sync` | 无风险输入 `y`；存在未提交改动或未合并提交时必须输入 `DROP <Txx>` |
+| `tag` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 tag` | 主会话直接提交到 `main` 后收尾：当前提交未带版本 tag 时，按主干最高 `vX.Y.Z` 取 patch 加一；若 `CURRENT.md` 版本行尚未改成新版本，自动补写并同步 `README.md` 的「当前版本」行（`CURRENT.md` 已手动预写时也会单独核对并同步 `README.md`），生成一条 `chore(release)` 收尾提交，再打新 tag | 主仓库在 `main` 且干净；当前提交已带 tag 则跳过 |
+| `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存）；孤儿沙盒须先核验 `.git` 可解析且无未提交改动才能回收，无法核验或有改动的一律保留；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
 
 ### 3. `collect` 的六道门禁
 
@@ -169,15 +169,15 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 类别 | 回收对象 | 判定条件 | 永久保留 |
 | :--- | :--- | :--- | :--- |
 | 运行时残留 | `.ai/logs/*.log`、`backup-*`、`.squash_allowlist` | 日志与备份早于保留期；allowlist 超过 1 天 | `skill-gap.log` |
-| 沙盒残留 | `../<repo>-wt-Txx` | 任务卡不存在或已归档，且沙盒无未提交改动；未注册目录需含 `.ai/scripts/orchestrate.ps1` 才认作本骨架产物 | 活跃任务沙盒（任何非归档状态） |
+| 沙盒残留 | `../<repo>-wt-Txx` | 任务卡不存在或已归档，且沙盒无未提交改动；未注册目录需含 `.ai/scripts/orchestrate.ps1`，且必须能核验 `.git` 可解析、`git status --porcelain` 为空 | 活跃任务沙盒（任何非归档状态）；无法核验状态或有未提交改动的孤儿沙盒 |
 | 分支残留 | `feat/Txx-*`、`fix/Txx-*` | 已合并进 `main` 且任务卡已归档 | 未合并分支（只提示，不删除） |
 | 构建缓存 | `__pycache__`、`.pytest_cache`、`dist`、`build` 等 | 被 `.gitignore` 忽略且最后修改早于保留期 | 任何 tracked 目录 |
 
 执行约束：
 1. 只在 `main` 分支、主仓库根目录执行；脚本检测到 Worktree 沙盒（`.git` 为文件）会直接拒绝运行。
 2. `gc` 默认只打印清单，不删除；`gc -Apply` 才执行。`sync` 每次巡检自动执行删除（可加 `-NoGC` 关闭）。
-3. 删除沙盒走 `git worktree remove --force` 并补 `git worktree prune`；删除分支走 `git branch -d`，失败即保留并打印原因。
-4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收。
+3. 删除沙盒统一先解除 Junction 映射再走 `git worktree remove`：默认不带 `--force`，只有 `collect`（已过脏检查）与用户二次确认后的 `drop` 才带 `--force`；删除后补 `git worktree prune`。删除分支走 `git branch -d`，失败即保留并打印原因。
+4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收；`gc -Apply` 会在结尾追加 `worktree prune`。孤儿沙盒如有未提交改动或无法核验，会出现在跳过清单并提示人工处理。
 
 ### 6. `fix/*` 小 Bug 快速通道规则
 2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务的 `research_id` 可留空，调研门禁与契约门禁自动豁免；任务卡自身的 `whitelist`、`verify_cmd`、`user_doc`（填 `"N/A"` 或功能分片路径）等配置门禁仍然必须满足。
