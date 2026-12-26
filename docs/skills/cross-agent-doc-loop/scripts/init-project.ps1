@@ -179,6 +179,7 @@ $requiredArtifacts = @(
     "README.md",
     "docs\03_RESEARCH.md",
     "docs\04_REVIEW.md",
+    "docs\references\INDEX.md",
     "docs\小白操作手册.md"
 )
 $missingArtifacts = @($requiredArtifacts | Where-Object { -not (Test-Path (Join-Path $TargetPath $_)) })

@@ -15,6 +15,7 @@
 5. **低值守自愈熔断**：子会话遇到测试或 Lint 报错必须自行修复；仅当**连续修复 3 次仍失败**或发现契约矛盾时，才设 `BLOCKED` 并在 `blockers` 写明卡点退出。
 6. **跨 Agent 上下文闭环**：主会话开工必读 `context/CURRENT.md`，收尾必更新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`；架构决策与坑点沉淀至 `context/DECISIONS.md`。`context/CURRENT.md` 严格控制在 100 行以内。
 7. **非业务能力必须复用，禁止手搓**：工具类、协议、算法、集成、解析、调度、日志、鉴权等非业务核心能力，一律先调研社区成熟实现。判定标准只有一条：这段代码换一家公司是否需要重写，不需要重写就不许自研。调研结论未写入 `docs/03_RESEARCH.md`（含 2 到 3 个候选对比与取舍结论）前，禁止拆任务卡派发，`dispatch` 会物理拦截。
+8. **参考资料必须落盘**：用户在对话中提供的 API 文档、接口说明、字段字典、样例报文、外部网页摘录与链接等参考资料，必须先存入 `docs/references/` 并登记 `docs/references/INDEX.md`（文件、来源、记录日期、用途或关联任务），再用于需求、契约与实现；禁止只留在聊天记录里，子会话缺少资料时设 `BLOCKED`，禁止凭印象猜接口。
 
 ---
 
@@ -36,7 +37,7 @@
 
 #### 1. 唤醒与全局感知（每次对话第一步，含上下文压缩后恢复）
 - **压缩或重启恢复**：发生过上下文压缩、摘要替换或新会话启动后，禁止仅凭摘要继续动手。先执行 `sync`，重读 `context/CURRENT.md` 与 `context/SESSION_LOG.md` 最近 2 条，再读当前任务卡的 `HANDOVER`；规则有分歧查 `context/DECISIONS.md`，命中某阶段必须重读对应 `.ai/skills/*/SKILL.md` 全文。磁盘文档是唯一事实来源，摘要只作线索。
-- 先运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板（环境异常时可加跑 `doctor` 体检），再**优先读取 `context/CURRENT.md`**，结合 `docs/STATE.md` 与 `docs/PROJECT_MAP.md` 掌握最新状态与下一步动作；涉及架构、脚本或环境时加读 `context/DECISIONS.md` 与 `context/ENV.md`。
+- 先运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` 刷新全局看板（环境异常时可加跑 `doctor` 体检），再**优先读取 `context/CURRENT.md`**，结合 `docs/STATE.md` 与 `docs/PROJECT_MAP.md` 掌握最新状态与下一步动作；涉及架构、脚本或环境时加读 `context/DECISIONS.md` 与 `context/ENV.md`；涉及第三方接口或外部资料时加读 `docs/references/INDEX.md`。
 - 若有 `READY_FOR_MERGE` 任务：运行或提示用户运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect <Txx>` 完成硬校验合并与归档。
 - 若有 `BLOCKED` / `STALLED` 任务：读取对应 Worktree 任务卡与 `.ai/logs/<Txx>.log` 定位卡点；需重建沙盒时运行 `drop <Txx>`。
 - 若有新解锁的 `READY` 任务：运行或提示运行 `dispatch` 派发下一波次。
@@ -57,6 +58,8 @@
 
 #### 4. 新需求启动流
 - **规模分级（先定级再选流程，强制项不得越级省略）**：L / M 级（新模块、跨文件接口、数据结构或依赖变化）走满 S1 到 S5；S 级小功能（单文件或 2 到 3 个文件、不改接口与数据结构）用 `01_INTENT` 三问清单、调研可填 `"N/A"`，`02_SPEC` 写对应小节后拆卡；XS 级小 Bug（2 个文件以内）直接走下方 `fix/*` 极简任务卡。拿不准按高一级执行。
+- **第 0 步 参考资料落盘（所有级别强制）**：用户给出的 API 文档、字段说明、样例数据与外部链接，先按核心红线 8 存入 `docs/references/` 并登记 `docs/references/INDEX.md`，再进入拷问、调研与契约；后续文档引用资料时写清文件名。
+- **按需查阅参考资料（贯穿各阶段）**：需求拷问、开源调研、契约冻结、任务实现与审查阶段凡涉及外部接口、字段、错误码或外部行为，先查 `docs/references/INDEX.md` 定位资料并读取对应文件，以资料原文为准，禁止只凭摘要或记忆转述；产物中引用外部信息时注明资料文件名。
 - **M / L 级需求**（四步串行，前一步未冻结禁止进入下一步）：
   1. **GrillMe 深度拷问 (`docs/01_INTENT.md`)**：每轮提 3 到 4 个带 `[A 推荐 / B 备选 / C 自定义]` 的问题，敲定输入输出、异常兜底、Out of Scope 与 MVE，获确认后写入 `01_INTENT.md`。执行标准见 [.ai/skills/grillme/SKILL.md](.ai/skills/grillme/SKILL.md)。
   2. **开源调研与取舍 (`docs/03_RESEARCH.md`)**：先把需求涉及的能力分成「业务核心自研 / 非业务通用必须复用 / 边界模糊薄适配」三类，非业务部分必须调研 2 到 3 个候选（含至少 1 个官方或事实标准），按 8 维打分并给出取舍结论与 Plan B，冻结为 `RC-xx`。先查 `docs/PROJECT_MAP.md` 已登记能力，能复用已有依赖的不许重复引入。执行标准见 [.ai/skills/research-open-source/SKILL.md](.ai/skills/research-open-source/SKILL.md)。
@@ -70,7 +73,7 @@
 
 接到 `docs/tasks/Txx-*.md` 后自主闭环：
 1. **沙盒核验**：确认当前 Git 分支为 `feat/Txx-*` 或 `fix/Txx-*`（若在 `main` 立即中止）。
-2. **状态声明**：阅读 `docs/02_SPEC.md`、本任务卡，并**只读参考** `context/DECISIONS.md` 与 `context/ENV.md`（严禁修改 `context/`）；将顶部 YAML `status` 与 `HANDOVER` JSON `"status"` 同步改为 `RUNNING`（重启时清空旧 `blockers`）。上下文压缩或重启后必须先重读上列文档与任务卡再继续。
+2. **状态声明**：阅读 `docs/02_SPEC.md`、本任务卡，**只读参考** `context/DECISIONS.md`、`context/ENV.md` 与 `docs/references/INDEX.md` 中与本任务相关的资料（缺失时设 `BLOCKED`，禁止猜接口；实现与自测涉及外部字段时回到对应资料原文核对；严禁修改 `context/`）；将顶部 YAML `status` 与 `HANDOVER` JSON `"status"` 同步改为 `RUNNING`（重启时清空旧 `blockers`）。上下文压缩或重启后必须先重读上列文档与任务卡再继续。
 3. **测试驱动实现**：严格按 `whitelist` 与 `TC-01`~`TC-03` 编写代码与单测，循环运行 `verify_cmd` 至 100% 通过，并实测 MVE。
 4. **写入严格 JSON 交接回执**（YAML `status` 与 JSON `"status"` 必须一致，只走以下二选一）：
    - **分支 A 正常完成**：双 `status` 设 `READY_FOR_MERGE`、`mve_passed: true`，如实填 `delivered_files`、`public_interface`、`mve_evidence`、`next_action`，`blockers` 留空 `""`，跨会话经验/坑点填进 `context_notes`；任务卡 `review_required: true` 时还必须完成两阶段审查并填写 `review_spec`、`review_quality`（均为 `PASS`）与 `review_notes`（非空）。先跑 `git status` 确认无副产物，只暂存白名单文件与本任务卡，执行 `git commit -m "feat(Txx): 完成实现与交接回执"`。

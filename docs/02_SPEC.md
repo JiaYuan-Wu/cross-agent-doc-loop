@@ -2,6 +2,7 @@
 
 > 本文件在主会话完成 GrillMe 与开源调研、获得用户确认后写入，由 [.ai/skills/freezing-spec/SKILL.md](../.ai/skills/freezing-spec/SKILL.md) 负责填写。契约一旦冻结，子会话不得擅自变更。
 > 调研对比证据只保留在 `docs/03_RESEARCH.md`，本文只写冻结结论与 `RC` 指针，禁止整段复制对比表。
+> 外部资料：涉及第三方接口、字段或错误码时，先查 `docs/references/INDEX.md`；契约里写清依据的资料文件名，禁止凭印象转述。
 > 安全红线：安装任何第三方依赖前，必须先在本文档登记依赖结论并获用户明确确认。
 
 ## 一、现有模块复用排查

@@ -2,7 +2,7 @@
 name: freezing-spec
 description: "开源调研结论（docs/03_RESEARCH.md 的 RC-xx）已冻结、需要把接口契约写入 docs/02_SPEC.md 时必须使用。在拆任务卡（writing-task-cards）之前跑完本技能；2 文件以内 fix/* 小 Bug 不使用。"
 stage: 3
-version: "1.0"
+version: "1.1"
 next: writing-task-cards
 ---
 
@@ -21,7 +21,7 @@ next: writing-task-cards
 
 ## 二、执行步骤（每步都要落到文档）
 
-1. **收齐输入**：读 `docs/01_INTENT.md` 四要素与 `docs/03_RESEARCH.md` 中被引用的 `RC-xx`；先查 `docs/PROJECT_MAP.md`，已有模块或依赖能复用的不重复引入。
+1. **收齐输入**：读 `docs/01_INTENT.md` 四要素与 `docs/03_RESEARCH.md` 中被引用的 `RC-xx`；先查 `docs/PROJECT_MAP.md`，已有模块或依赖能复用的不重复引入。外部接口、字段与错误码以 `docs/references/INDEX.md` 登记的资料为准，缺失就先向用户索要并落盘，禁止猜测；契约中引用外部字段时写清资料文件名。
 2. **填「现有模块复用排查」**：逐项列出可复用模块路径与是否复用，禁止跳过排查直接造轮子。
 3. **填「依赖与许可清单」**：每条依赖写明 `RC` 编号、版本、License、引入方式、是否已获用户确认。调研细节留在 `03_RESEARCH.md`，这里只落结论，不复制对比表。
 4. **冻结三块契约**：
@@ -40,6 +40,7 @@ next: writing-task-cards
 3. 禁止写无法测试的模糊契约，例如「返回成功或失败」「做相应处理」「参数合理即可」。
 4. 禁止未经用户确认引入新依赖。
 5. 冻结后任何变更必须登记在「契约变更记录」并在交接中注明，禁止静默改签名或错误码。
+6. 禁止凭空编写第三方接口字段、错误码或示例报文；`docs/references/INDEX.md` 中没有对应资料时，先停下向用户索要并落盘。
 
 ## 四、反例与判断标准
 

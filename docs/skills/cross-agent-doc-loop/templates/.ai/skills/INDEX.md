@@ -27,9 +27,9 @@ S1 grillme → S2 research-open-source → S3 freezing-spec → S4 writing-task-
 
 | 阶段 | 技能 | 触发条件（何时必须读） | 版本 | 路径 |
 | :---: | :--- | :--- | :---: | :--- |
-| S1 | `grillme` | M / L 级需求启动，需要把模糊想法拷问到可执行 | 1.1 | [grillme/SKILL.md](grillme/SKILL.md) |
+| S1 | `grillme` | M / L 级需求启动，需要把模糊想法拷问到可执行 | 1.2 | [grillme/SKILL.md](grillme/SKILL.md) |
 | S2 | `research-open-source` | 用户提出新业务需求，或需要引入任何非业务核心能力 | 1.2 | [research-open-source/SKILL.md](research-open-source/SKILL.md) |
-| S3 | `freezing-spec` | 调研结论已冻结，需要把接口契约写入 `docs/02_SPEC.md` | 1.0 | [freezing-spec/SKILL.md](freezing-spec/SKILL.md) |
+| S3 | `freezing-spec` | 调研结论已冻结，需要把接口契约写入 `docs/02_SPEC.md` | 1.1 | [freezing-spec/SKILL.md](freezing-spec/SKILL.md) |
 | S4 | `writing-task-cards` | 契约冻结后，需要把需求拆成可并行的 `Txx` 任务卡 | 1.4 | [writing-task-cards/SKILL.md](writing-task-cards/SKILL.md) |
 | S5 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.5 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
 | S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发 | 1.4 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
@@ -69,6 +69,7 @@ next: <完成后应读的下一个技能名，末端写 diagnosing-flow>
 
 | 版本 | 日期 | 变更内容 |
 | :---: | :--- | :--- |
+| 1.7 | 2026-12-26 | 新增外部参考资料落盘约定：`grillme` 升 1.2（收到资料先存 `docs/references/` 并登记索引再拷问）、`freezing-spec` 升 1.1（外部字段以落盘资料为准，禁项补「禁止凭空编写第三方接口」）；`docs/references/INDEX.md` 模板、`AGENTS.md` 红线 8 与 `WORKFLOW_REF.md` 第四节同步 |
 | 1.6 | 2026-12-26 | 审查闭环与流程分级：`writing-task-cards` 升 1.4 增可选字段 `review_required`（跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`）；`verification-before-done` 升 1.5 增第 0 步 TDD 最小循环、第 4 步两阶段审查（规格符合度 + 代码质量）与 HANDOVER 的 `review_spec`/`review_quality`/`review_notes` 字段；`diagnosing-flow` 升 1.4 增实现层 bug 系统化四阶段与连续失败 3 次上限；`collect` 增门禁 2.5 校验审查结论，`dispatch` 校验 `review_required` 为布尔值 |
 | 1.4 | 2026-12-15 | 新增 `freezing-spec`（S3）填补契约冻结阶段空白，阶段顺延：`writing-task-cards` 升 1.2 改 S4，`verification-before-done` 升 1.3 改 S5，`research-open-source` 升 1.2 指向新技能，`diagnosing-flow` 升 1.2 补配置/依赖/契约门禁对照 |
 | 1.3 | 2026-12-15 | `diagnosing-flow` 升 1.1，增加 `doctor` 第 9 项版本号与主干 tag 不一致、缺失版本行两条对照；`verification-before-done` 同批保持 1.2 |

@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.16`（项目骨架），技能包版本：`v1.7.0`。
+当前版本：`v1.0.16`（项目骨架），技能包版本：`v1.8.0`。
 
 ## 已具备的能力
 
@@ -20,9 +20,10 @@
 | 审查门禁与规模分级 | 任务卡 `review_required` 字段 | 跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`，`collect` 校验 `HANDOVER` 的 `review_spec`、`review_quality` 为 `PASS` 且 `review_notes` 非空；L/M、S、XS 三级分流，小改动走轻流程 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
-| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长提醒）、入口与用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性 |
+| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长提醒）、入口与参考索引及用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性 |
+| 外部参考资料落盘 | `docs/references/` 与 `docs/references/INDEX.md` | 用户给的 API 文档、字段说明、样例报文与外部链接统一存进 `docs/references/`，一份资料一个文件并在 `INDEX.md` 登记来源与日期；主会话先落盘再进入需求流程，各阶段按需查阅，子会话缺资料设 `BLOCKED`，禁止猜接口 |
 | 用户文档分片与自动汇总 | `docs/user-docs/` 与两份共享文档的自动标记区块 | 用户可见改动写任务专属分片，任务卡 `user_doc` 填分片路径；`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 并同提交落 `main`，共享文档不写进白名单，并行任务不再互相冲突 |
-| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 40 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md` 与 `docs/user-docs/` 分片目录） |
+| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 41 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/` 分片目录） |
 
 ## 3 步快速上手
 
@@ -67,6 +68,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 | `AGENTS.md` 与多端入口指针 | 项目宪法与各 AI 工具的统一入口 |
 | `context/` | 热状态、决策账本、会话流水账与环境速查 |
 | `docs/` | 需求、契约、调研冻结区、任务卡、归档与参考手册 |
+| `docs/references/` | 用户提供的 API 文档、字段说明、样例报文与外部链接等参考资料；`INDEX.md` 为唯一索引，主会话收到资料先存这里再进入需求流程 |
 | `docs/user-docs/` | 用户可见功能的任务专属文档分片，`collect` 自动汇总到 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块 |
 | `docs/skills/cross-agent-doc-loop/` | 技能包原件：`SKILL.md`、`references/`、`scripts/`、`templates/` |
 | `.ai/scripts/` | 调度引擎与调研采集脚本 |
@@ -76,9 +78,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 ## 开始一个需求时怎么走
 
 1. 先读 [`AGENTS.md`](AGENTS.md) 与 [`context/CURRENT.md`](context/CURRENT.md)。
-2. 新需求按 `.ai/skills/INDEX.md` 的顺序执行 S1 到 S5，命中阶段先读对应 `SKILL.md` 全文。
-3. 日常操作、命令复制与报错处理见 [`docs/小白操作手册.md`](docs/小白操作手册.md)；规则细节见 [`docs/WORKFLOW_REF.md`](docs/WORKFLOW_REF.md)。
-4. 改动用户可见能力时，按 `docs/WORKFLOW_REF.md` 第一节的分片模板写功能分片 `docs/user-docs/<slug>.md`，把分片路径同时写入任务卡 `whitelist` 与 `user_doc`；`README.md` 与 `docs/小白操作手册.md` 禁止写进白名单，`collect` 合并时会自动汇总并同提交落 `main`。
+2. 用户给出 API 文档、字段说明、样例数据或外部链接时，先存进 `docs/references/` 并在 [`docs/references/INDEX.md`](docs/references/INDEX.md) 登记，再启动需求；需求、调研、契约、实现与审查涉及外部接口时按索引查阅对应资料原文。
+3. 新需求按 `.ai/skills/INDEX.md` 的顺序执行 S1 到 S5，命中阶段先读对应 `SKILL.md` 全文。
+4. 日常操作、命令复制与报错处理见 [`docs/小白操作手册.md`](docs/小白操作手册.md)；规则细节见 [`docs/WORKFLOW_REF.md`](docs/WORKFLOW_REF.md)。
+5. 改动用户可见能力时，按 `docs/WORKFLOW_REF.md` 第一节的分片模板写功能分片 `docs/user-docs/<slug>.md`，把分片路径同时写入任务卡 `whitelist` 与 `user_doc`；`README.md` 与 `docs/小白操作手册.md` 禁止写进白名单，`collect` 合并时会自动汇总并同提交落 `main`。
 
 ## 已知限制
 
@@ -86,4 +89,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 - 当前业务功能为 0：仓库定位是研发流程框架与模板，`docs/01_INTENT.md` 与 `docs/02_SPEC.md` 为待填骨架，等待第一个真实需求。
 - 流程规则的执行依赖 Agent 遵守 `AGENTS.md` 与技能说明；脚本门禁覆盖文件白名单、验收命令、依赖关系、调研结构、版本一致性与用户文档分片格式等可机械校验的部分。
 - 用户文档分片需按固定格式编写（一级标题、`## README 摘要`、`## 小白操作手册` 三处齐全且非空），格式不合格时 `collect` 会拦截合并。
+- 参考资料落盘依赖会话遵守；`doctor` 只校验 `docs/references/INDEX.md` 存在且带「文件 | 来源」表头，不校验每份资料是否完整、准确或已全部登记。
 - 仓库未附加开源许可证文件，默认保留所有权利；如需再分发或商用，请先联系仓库作者。

@@ -964,7 +964,7 @@ switch ($Command) {
             "AGENTS.md", "CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", "opencode.json",
             ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md",
             "context\DECISIONS.md", "context\SESSION_LOG.md", "context\ENV.md", "docs\WORKFLOW_REF.md",
-            "docs\03_RESEARCH.md", "docs\04_REVIEW.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1",
+            "docs\03_RESEARCH.md", "docs\04_REVIEW.md", "docs\references\INDEX.md", ".ai\skills\INDEX.md", ".ai\scripts\research-probe.ps1",
             "README.md", "docs\小白操作手册.md"
         )
         $missing = @($requiredPaths | Where-Object { -not (Test-Path (Join-Path $RepoRoot $_)) })
@@ -991,11 +991,20 @@ switch ($Command) {
                 if (-not $fragChk.Ok) { $userDocIssues += "docs/user-docs/$($frag.Name) $($fragChk.Reason)" }
             }
         }
-        $entryOk = ($missing.Count -eq 0 -and $userDocIssues.Count -eq 0)
+        $refIssues = @()
+        $refIndex = Join-Path $RepoRoot "docs\references\INDEX.md"
+        if (Test-Path $refIndex) {
+            $refRaw = Get-Content -LiteralPath $refIndex -Raw -Encoding UTF8
+            if ($refRaw -notmatch '\|\s*文件\s*\|[^\r\n]*来源') {
+                $refIssues += "docs/references/INDEX.md 缺少「文件 | 来源」索引表头"
+            }
+        }
+        $entryOk = ($missing.Count -eq 0 -and $userDocIssues.Count -eq 0 -and $refIssues.Count -eq 0)
         $entryDetail = @()
         if ($missing.Count -gt 0) { $entryDetail += ("缺失: " + ($missing -join ", ")) }
         if ($userDocIssues.Count -gt 0) { $entryDetail += ("用户文档问题: " + ($userDocIssues -join "; ")) }
-        Report-Check $entryOk "多端入口、核心上下文与用户文档汇总齐全" ($entryDetail -join "；")
+        if ($refIssues.Count -gt 0) { $entryDetail += ("参考索引问题: " + ($refIssues -join "; ")) }
+        Report-Check $entryOk "多端入口、核心上下文、参考索引与用户文档汇总齐全" ($entryDetail -join "；")
 
         # 调研冻结区：存在且至少一节课题已给出「选用」结论（AGENTS.md 红线 7 的物理支撑）
         $researchDoc = Join-Path $RepoRoot "docs\03_RESEARCH.md"

@@ -14,6 +14,7 @@
 | `docs/WORKFLOW_REF.md` | 是 | 按需读取手册：标准任务单模板、命令表、`fix/*` 规则与调研速查 | 主会话 |
 | `docs/04_REVIEW.md` | 是 | 版本验收复盘模板：版本信息、任务归档清单、回归测试与体检结果、遗留问题与下一迭代建议 | 主会话 |
 | `docs/03_RESEARCH.md` | 是 | 开源调研冻结区，按 `RC-xx` 记录 2 到 3 个候选的 8 维对比与取舍结论；`dispatch` 硬门禁的数据源 | 主会话 |
+| `docs/references/`、`docs/references/INDEX.md` | 是 | 用户提供的 API 文档、字段说明、样例报文、外部链接等参考资料落盘目录与唯一索引；主会话收到资料先存这里再进入需求流程，子会话缺资料设 `BLOCKED` | 主会话（子任务新增需列入白名单） |
 | `README.md`、`docs/小白操作手册.md` | 是 | 面向用户的共享汇总文档，自动标记区块由 `collect` 从 `docs/user-docs/*.md` 汇总；禁止写进任务白名单 | `collect` 自动汇总 / 主会话 |
 | `docs/user-docs/*.md` | 是 | 用户可见功能的任务专属文档分片（一级标题 + `## README 摘要` + `## 小白操作手册`） | 子任务 |
 | `.ai/skills/` | 是 | 流程技能库：`INDEX.md` 索引 + 6 个 `SKILL.md`（S1 grillme / S2 research-open-source / S3 freezing-spec / S4 writing-task-cards / S5 verification-before-done / S0 diagnosing-flow），按阶段接力 | 主会话 |
@@ -35,7 +36,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   3. `.ai/scripts/*.ps1` 具备 UTF-8 BOM 且 PowerShell AST 0 语法错误
   4. `docs/STATE.md` 已被 `.gitignore` 忽略且未被 Git 跟踪
   5. `context/CURRENT.md` 存在且行数 `≤ 100`；`context/SESSION_LOG.md` 超过 300 行时输出 `[WARN]` 建议归档（不影响 PASS 判定）
-  6. 多端入口指针与核心 `context/` / `docs/WORKFLOW_REF.md` / `docs/03_RESEARCH.md` / `.ai/skills/INDEX.md` / `research-probe.ps1` 齐全，且 `README.md`、`docs/小白操作手册.md` 存在并含 `AUTO-USER-DOCS-*` 自动汇总标记，现存 `docs/user-docs/*.md` 分片格式合法
+  6. 多端入口指针与核心 `context/` / `docs/WORKFLOW_REF.md` / `docs/03_RESEARCH.md` / `docs/references/INDEX.md` / `.ai/skills/INDEX.md` / `research-probe.ps1` 齐全，且 `README.md`、`docs/小白操作手册.md` 存在并含 `AUTO-USER-DOCS-*` 自动汇总标记，现存 `docs/user-docs/*.md` 分片格式合法，`docs/references/INDEX.md` 含「文件 | 来源」索引表头
   7. `docs/03_RESEARCH.md` 至少有一节 `RC-xx` 课题，且含「**选用：**」结论
   8. 技能库自洽：`INDEX.md` 登记 6 个技能，每个 `SKILL.md` 有 `name` / `description` / `stage` / `version` / `next`；技能必须登记在 `INDEX.md` 技能清单表且登记版本与 `SKILL.md` 的 `version` 一致；`next` 指向的技能必须存在
   9. `context/CURRENT.md` 与 `README.md` 写明的版本号等于主干最高 `vX.Y.Z` tag；尚无版本 tag 时跳过该项并 PASS
@@ -55,6 +56,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   5. **门禁 4（`[2/6]`）**：脚本在沙盒内亲自重跑 `verify_cmd`，退出码非 0 立即拦截。
   6. **Squash + 冒烟 + 自动汇总 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **扫描 `docs/user-docs/*.md` 重写 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块** → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md` → 追加 `context/SESSION_LOG.md` → 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → 卸 Junction 删沙盒删分支 → 重跑 `sync -NoAutoMerge`。
 
+- **主会话第一步落盘参考资料**：用户给出 API 文档、字段说明、样例报文或外部链接时，先存入 `docs/references/` 并在 `docs/references/INDEX.md` 登记（文件、来源、日期、用途或关联任务），再进入拷问、调研与契约冻结；`AGENTS.md` 红线 8。
 - **自动合并与版本号单一来源**：`sync` 巡检发现 `READY_FOR_MERGE` 且主仓库在 `main` 并干净时，自动逐个 `collect`；`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge` 阻断递归。版本号只认 `main` 主干最高 `vX.Y.Z`，每次落 `main` 的提交都必须把 patch 加一打新 tag，会话严禁自行指定版本；`collect` 在同提交内同步写 `CURRENT.md`、同步改写 `README.md` 的「当前版本：`vX.Y.Z`」行并打 tag，主会话直接提交后运行 `orchestrate.ps1 tag` 自动补写并打 tag；`doctor` 第 9 项校验 `CURRENT.md`、`README.md` 与主干最高 tag 一致。
 
 - **`gc` 垃圾回收（默认预览，`-Apply` 执行）**：

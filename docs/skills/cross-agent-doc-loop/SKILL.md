@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.7.0**（对应项目基线 v1.0.16）。变更记录见文末。
+**当前版本：v1.8.0**（对应项目基线 v1.0.17）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -33,7 +33,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 脚本会自动完成：
 1. 若目标目录尚未初始化 Git，则执行 `git init -b main` 并配置 `core.hooksPath .ai/hooks`。
-2. 部署或增量融合 `AGENTS.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`README.md`、`docs/小白操作手册.md`、`context/`、`docs/`（含 `WORKFLOW_REF.md`、`03_RESEARCH.md`、`04_REVIEW.md` 与空的 `docs/user-docs/` 分片目录）、`.ai/`（引擎 + 钩子 + 技能库 + 调研采集器）、`.gitignore` 与 `.gitattributes`。
+2. 部署或增量融合 `AGENTS.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`README.md`、`docs/小白操作手册.md`、`context/`、`docs/`（含 `WORKFLOW_REF.md`、`03_RESEARCH.md`、`04_REVIEW.md`、`references/INDEX.md` 参考资料索引与空的 `docs/user-docs/` 分片目录）、`.ai/`（引擎 + 钩子 + 技能库 + 调研采集器）、`.gitignore` 与 `.gitattributes`。
 3. 保证 `.ai/scripts/*.ps1` 为 **UTF-8 with BOM**，`.ai/hooks/pre-commit` 为 **纯 LF**，并校验技能库 6 个技能与索引齐全。
 4. 自动填入目标项目路径与当天日期到 `context/` 与 `docs/03_RESEARCH.md`，并运行 `doctor` 体检与 `sync` 看板刷新。
 
@@ -44,7 +44,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 | “用这套架构初始化当前/某个项目” | 运行 `init-project.ps1 -TargetDir <路径>` 并协助首次提交 |
 | “看看现在做到哪了 / 我刚换了个 AI 工具” | 运行 `orchestrate.ps1 sync`，先读 `context/CURRENT.md` 再读 `STATE.md`，按 5 段式汇报 |
 | “检查一下配置/钩子/技能库有没有问题” | 运行 `orchestrate.ps1 doctor` 输出 9 项体检结果 |
-| “我要做一个新功能……” | 先读 `.ai/skills/grillme/SKILL.md`，拷问后写 `docs/01_INTENT.md` |
+| “我要做一个新功能……” | 先读 `.ai/skills/grillme/SKILL.md`，拷问后写 `docs/01_INTENT.md`；用户给出的 API 文档等参考资料先存到 `docs/references/` 并登记 `INDEX.md` |
+| “这是接口文档 / 字段说明 / 参考资料” | 先把资料存进 `docs/references/`（一份资料一个文件）并在 `docs/references/INDEX.md` 登记来源与日期，再继续需求流程；禁止只留在聊天记录里 |
 | “这块要接第三方库 / 有没有成熟方案” | 先读 `.ai/skills/research-open-source/SKILL.md`，用 `research-probe.ps1` 采证据，结论落 `docs/03_RESEARCH.md` 的 `RC-xx` |
 | “开始派发开发 / 拆任务” | 按 `freezing-spec` 冻结 `docs/02_SPEC.md` → 按 `writing-task-cards` 拆 `docs/tasks/Txx-*.md`（带 `research_id`）→ 提交 `main` → 运行 `dispatch` |
 | “把 T01 合并进来 / 验收” | 运行 `orchestrate.ps1 collect T01`，通过后自动更新 `CURRENT.md` 版本并打 tag，再刷新 `context/CURRENT.md` 其余热状态 |
@@ -57,7 +58,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 1. **开工第一步（主会话 / 任何 Agent）**：先跑 `orchestrate.ps1 sync`，优先读 [CURRENT.md](context/CURRENT.md)，再结合 `docs/STATE.md` 与 `docs/PROJECT_MAP.md`；涉及规则、脚本或环境时加读 `context/DECISIONS.md` 与 `context/ENV.md`。
 2. **需求到交付闭环（五步串行，前一步未冻结禁止进入下一步）**：
-   `GrillMe (01_INTENT.md)` → `开源调研与取舍 (03_RESEARCH.md 的 RC-xx)` → `契约冻结 (02_SPEC.md，freezing-spec)` → `拆卡与 dispatch` → `子会话在 feat/Txx-* 或 fix/Txx-* 隔离开发并填 HANDOVER (含 context_notes，严禁直接改 context/)` → `collect <Txx> 硬门禁合并归档 + 自动汇总用户文档分片 + 自动写入 CURRENT 版本并打 tag` → `主会话刷新 context/CURRENT.md 与 SESSION_LOG.md`。
+   `参考资料落盘 (docs/references/ 与 INDEX.md)` → `GrillMe (01_INTENT.md)` → `开源调研与取舍 (03_RESEARCH.md 的 RC-xx)` → `契约冻结 (02_SPEC.md，freezing-spec)` → `拆卡与 dispatch` → `子会话在 feat/Txx-* 或 fix/Txx-* 隔离开发并填 HANDOVER (含 context_notes，严禁直接改 context/)` → `collect <Txx> 硬门禁合并归档 + 自动汇总用户文档分片 + 自动写入 CURRENT 版本并打 tag` → `主会话刷新 context/CURRENT.md 与 SESSION_LOG.md`。用户给出的 API 文档、字段说明、样例报文与外部链接，先存 `docs/references/` 并登记索引，再进入后续步骤。
 3. **2 文件以内小 Bug**：可跳过 `01_INTENT` / `03_RESEARCH` / `02_SPEC`，直接建极简 `Txx` 任务卡（`branch: fix/Txx-slug`，`research_id` 留空自动豁免）走 `dispatch` → `collect`，禁止绕过门禁。
 4. **非业务能力一律先调研**：工具类、协议、算法、集成、解析、调度、日志、鉴权等，换一家公司不需要重写的能力，禁止手搓。未落 `RC-xx` 结论前 `dispatch` 会物理拦截。
 5. **本地垃圾自动回收**：`sync` 每次巡检结束自动清理超过 7 天的日志与备份、孤儿与废弃沙盒、已合并且已归档的分支、被忽略的构建缓存；活跃任务沙盒与未合并分支永不回收。手动预览 `gc`，执行 `gc -Apply`，关闭当次自动回收用 `sync -NoGC`。
@@ -91,6 +92,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.8.0 | 2026-12-26 | 外部参考资料落盘：新增模板 `docs/references/INDEX.md`（存放规则与资料索引表），`init-project.ps1` 必检产物增加该文件（模板共 41 个文件）；`AGENTS.md` 新增红线 8「参考资料必须落盘」并在主会话启动流加第 0 步、角色 A 唤醒与角色 B 状态声明补读 `docs/references/INDEX.md`；`doctor` 第 6 项纳入 `docs/references/INDEX.md` 并校验「文件 \| 来源」索引表头；`grillme` 升 1.2、`freezing-spec` 升 1.1（缺资料禁止猜第三方接口）、`INDEX` 升 1.7；`WORKFLOW_REF.md` 新增第四节、`01_INTENT.md`/`02_SPEC.md` 模板与 `protocol-details.md` 同步 |
 | 1.7.0 | 2026-12-26 | 审查闭环与流程分级：任务卡新增可选布尔字段 `review_required`，`dispatch` 校验类型并在口令中提示，`collect` 新增门禁 2.5 校验 `HANDOVER` 的 `review_spec`/`review_quality` 为 `PASS` 且 `review_notes` 非空；`verification-before-done` 升 1.5（TDD 最小循环 + 两阶段审查）、`diagnosing-flow` 升 1.4（实现层四阶段与三次上限）、`writing-task-cards` 升 1.4（`review_required` 判断标准），`INDEX` 升 1.6；`AGENTS.md` 与 `WORKFLOW_REF.md` 增 L/M、S、XS 规模分级，模板决策追加 D-21 |
 | 1.6.0 | 2026-12-26 | 破坏性操作安全边界：`drop` 销毁前盘点未提交改动与未合并提交，有风险时必须输入完整指令 `DROP <Txx>` 二次确认，并补齐 `fix/Txx*` 分支清理；`Remove-WorktreeSafely` 默认不带 `--force` 并返回移除结果，`collect` 与确认后的 `drop` 才强制移除；`gc` 回收孤儿沙盒前强制核验 `.git` 可解析且工作区干净，无法核验一律保留并提示，`gc` 的 worktree 回收改走安全移除并先解除 Junction，跳过项明细在无目标时也展示；分支名解析统一剥离 `git branch --list` 的 `*`/`+` 前缀，修复 worktree 尚存时分支删除静默失败；`tag` 命令在 `CURRENT.md` 已手动改为新版本时也单独核对并同步 `README.md` 后一同提交 |
 | 1.5.0 | 2026-12-24 | 最终收尾优化：新增 `docs/04_REVIEW.md` 验收复盘模板并纳入 `init-project.ps1` 必检产物（模板共 40 个文件）；`Update-CurrentVersionFile`、`collect`、`tag` 发版时同步改写 `README.md` 的「当前版本」行，`doctor` 第 9 项同步校验 `README.md` 版本与主干最高 tag 一致；`doctor` 第 8 项新增解析 `INDEX.md` 技能清单表，校验各 `SKILL.md` 版本与登记一致、技能须登记、`next` 目标须存在；`doctor` 第 5 项对 `context/SESSION_LOG.md` 超过 300 行输出 `[WARN]`（不阻断）；`.gitattributes` 统一 `* text=auto`，老项目增量补齐同步生效；`WORKFLOW_REF.md` 与模板决策 D-19 同步；`init-project.ps1` 遇到已有 `README.md` / `docs/小白操作手册.md` 且缺自动汇总标记时无损追加标记区块，修复老项目增量升级后 `doctor` 第 6 项直接失败的问题 |

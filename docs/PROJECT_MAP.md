@@ -17,6 +17,7 @@
 | `.ai/logs/` | 并发子会话运行日志与技能缺口记录，已加入 `.gitignore`；`sync` 自动回收超过 7 天的日志与备份，`skill-gap.log` 永久保留 | 自动维护 |
 | `docs/03_RESEARCH.md` | 开源调研冻结区，M / L 级需求必须先落 `RC-xx` 课题（2 到 3 个候选对比 + 取舍结论）才能拆卡 | 已建立 |
 | `docs/` | 项目需求、契约、按需参考与任务流转总线（Docs BlackBoard） | 自动维护 |
+| `docs/references/` | 用户提供的 API 文档、字段说明、样例报文与外部链接等参考资料目录，`INDEX.md` 为唯一索引，主会话先落盘再进入需求流程，各阶段按需查阅 | 已建立 |
 | `docs/user-docs/` | 用户文档分片目录：用户可见改动的任务各自写 `docs/user-docs/<slug>.md`，`collect` 合并时自动汇总进 `README.md` 与 `docs/小白操作手册.md` | 已建立 |
 | `docs/小白操作手册.md` | 面向非编程用户的分步操作、整段可复制命令与常见报错处理（函数分步指南由自动汇总区块生成） | 已建立 |
 | `docs/skills/cross-agent-doc-loop/` | `cross-agent-doc-loop` 技能包原件（`SKILL.md`、`references/`、`scripts/init-project.ps1`、`templates/`），可部署到任意新老项目 | 已建立 |
@@ -38,3 +39,4 @@
 - `README.md` 与 `docs/小白操作手册.md` 是共享汇总文档，禁止写进任何任务 `whitelist`，两张用户文档由 `collect` 依据分片自动汇总写入。
 - 用户可见改动的任务必须写自己的功能分片 `docs/user-docs/<slug>.md`（文件名仅小写字母、数字、连字符），并在任务卡 `TASK-CONFIG` 填写 `"user_doc": "docs/user-docs/<slug>.md"`；纯内部改动填 `"N/A"`。
 - 禁止手改两份共享文档中的 `AUTO-USER-DOCS-*` 标记区块；需要修改内容就改对应分片，再交由 `collect` 汇总。
+- 用户给出的 API 文档、字段说明、样例报文与外部链接统一存 `docs/references/` 并在 `INDEX.md` 登记，禁止只留在聊天记录；涉及外部接口时先查索引再读对应资料原文，缺资料设 `BLOCKED`，禁止猜接口。
