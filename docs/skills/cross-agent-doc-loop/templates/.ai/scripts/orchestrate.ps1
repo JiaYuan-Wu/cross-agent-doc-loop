@@ -79,14 +79,23 @@ $SessionLogFile = Join-Path $RepoRoot "context\SESSION_LOG.md"
 $LogsDir    = Join-Path $RepoRoot ".ai\logs"
 
 # ---------------- 垃圾回收（gc）配置：只清可再生成或已失效的本地文件 ----------------
-# 保留天数：早于该天数的日志、备份、孤儿沙盒与构建缓存才会被回收
+# 保留天数：早于该天数的日志、备份、孤儿沙盒与开发测试残留才会被回收
 $GcRetentionDays = 7
-# 构建/测试缓存目录名（仅当已被 .gitignore 忽略时才回收，源码目录一律不碰）
+# 允许回收的缓存/测试产物/临时目录名（仅当已被 .gitignore 忽略且未被 Git 跟踪时才回收，源码目录一律不碰）
 $GcCacheNames = @(
     "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
-    "coverage", ".nyc_output", "dist", "build", "release", "out", "artifacts",
-    "obj", ".next", ".nuxt", ".turbo", ".parcel-cache"
+    "coverage", "htmlcov", ".nyc_output", "test-results", "test-output", "playwright-report", "blob-report",
+    "dist", "build", "release", "out", "artifacts", "obj", "target",
+    ".next", ".nuxt", ".turbo", ".parcel-cache", ".vite", ".svelte-kit", ".angular", ".cache",
+    "tmp", "temp", ".tmp", ".temp"
 )
+# 允许回收的临时/测试文件通配符（仅当已被 .gitignore 忽略且未被 Git 跟踪时才回收）
+$GcFilePatterns = @(
+    "*.tmp", "*.temp", "*.bak", "*.orig", "*.rej", "*.log", "*.swp", "*.swo", "*~",
+    "*.tsbuildinfo", ".coverage", ".eslintcache", ".stylelintcache", ".DS_Store", "Thumbs.db"
+)
+# 受保护路径前缀：即使被忽略也绝不进入回收清单（项目记忆、文档、上下文与身份/技能文件）
+$GcProtectedRelPaths = @(".git", ".workbuddy", "docs", "context", ".ai\scripts", ".ai\skills", ".ai\hooks")
 # 允许按「已合并且任务卡已归档」回收的分支前缀
 $GcBranchPrefixes = @("feat", "fix")
 
@@ -660,7 +669,8 @@ function Update-UserDocs {
 function Invoke-GarbageCollection {
     param(
         [switch]$Apply,
-        [switch]$Quiet
+        [switch]$Quiet,
+        [switch]$SummaryOnly
     )
 
     $cutoff = (Get-Date).AddDays(-$GcRetentionDays)
@@ -670,6 +680,25 @@ function Invoke-GarbageCollection {
     $targets = New-Object System.Collections.ArrayList
     $skips = New-Object System.Collections.ArrayList
 
+    function Get-DirSizeSafe {
+        param([string]$Path)
+        $rootItem = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($null -eq $rootItem) { return [int64]0 }
+        if (-not $rootItem.PSIsContainer) { return [int64]$rootItem.Length }
+        if ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { return [int64]0 }
+        $total = [int64]0
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($rootItem.FullName)
+        while ($stack.Count -gt 0) {
+            $dir = $stack.Pop()
+            foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                if ($child.PSIsContainer) { $stack.Push($child.FullName) } else { $total += [int64]$child.Length }
+            }
+        }
+        return $total
+    }
+
     function Add-Target {
         param([string]$Path, [string]$Kind, [string]$Method, [string]$Ref = "")
         if (-not (Test-Path -LiteralPath $Path)) { return }
@@ -677,9 +706,7 @@ function Invoke-GarbageCollection {
         if ($null -eq $item) { return }
         $size = [int64]0
         if ($item.PSIsContainer) {
-            $sum = (Get-ChildItem -LiteralPath $Path -Recurse -Force -File -ErrorAction SilentlyContinue |
-                Measure-Object -Property Length -Sum).Sum
-            if ($null -ne $sum) { $size = [int64]$sum }
+            $size = Get-DirSizeSafe -Path $Path
         } else {
             $size = [int64]$item.Length
         }
@@ -696,9 +723,58 @@ function Invoke-GarbageCollection {
         return $full
     }
 
+    function Get-LatestWriteTime {
+        param([string]$Path)
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($null -eq $item) { return [datetime]::MinValue }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $item.LastWriteTime }
+        $latest = $item.LastWriteTime
+        if ($item.PSIsContainer) {
+            $stack = New-Object System.Collections.Stack
+            $stack.Push($item.FullName)
+            while ($stack.Count -gt 0) {
+                $dir = $stack.Pop()
+                foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                    if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                    if ($child.LastWriteTime -gt $latest) { $latest = $child.LastWriteTime }
+                    if ($child.PSIsContainer) { $stack.Push($child.FullName) }
+                }
+            }
+        }
+        return $latest
+    }
+
+    function Test-HasReparsePoint {
+        param([string]$Path)
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        if ($null -eq $item) { return $false }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+        if (-not $item.PSIsContainer) { return $false }
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($item.FullName)
+        while ($stack.Count -gt 0) {
+            $dir = $stack.Pop()
+            foreach ($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $true }
+                if ($child.PSIsContainer) { $stack.Push($child.FullName) }
+            }
+        }
+        return $false
+    }
+
+    function Test-ProtectedRelPath {
+        param([string]$RelPath)
+        $norm = $RelPath.Trim().TrimEnd('/').Replace('/', '\')
+        foreach ($p in $GcProtectedRelPaths) {
+            if ($norm -ieq $p -or $norm.StartsWith($p + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+        return $false
+    }
+
     # 0) 只在主干执行，避免在沙盒内误删共享资源（空仓库首次提交前 HEAD 为游离状态，视同 main）
     $branch = ((Invoke-QuietNative { git -C $root rev-parse --abbrev-ref HEAD }) | Out-String).Trim()
     if ($branch -ne "main" -and $branch -ne "HEAD") {
+        if ($SummaryOnly) { return [pscustomobject]@{ Count = 0; Size = [int64]0; Skipped = 0 } }
         if (-not $Quiet) { Write-Host "[GC-SKIP] 当前分支为 '$branch'，垃圾回收仅在 main 执行。" -ForegroundColor Yellow }
         return
     }
@@ -799,24 +875,37 @@ function Invoke-GarbageCollection {
         }
     }
 
-    # 5) 已被 git 忽略的构建与测试缓存，超过保留期才删；tracked 目录一律不动
+    # 5) 已被 git 忽略的开发与测试残留：缓存/报告目录、临时文件；超过保留期才删，受保护路径与 tracked 一律不碰
     $ignoredText = ((Invoke-QuietNative { git -C $root -c core.quotepath=false ls-files --others --ignored --exclude-standard --directory }) | Out-String)
     foreach ($rel in ($ignoredText -split '\r?\n')) {
         $item = $rel.Trim().TrimEnd('/')
         if ([string]::IsNullOrWhiteSpace($item)) { continue }
-        $leaf = Split-Path $item -Leaf
-        if ($GcCacheNames -notcontains $leaf) { continue }
+        if (Test-ProtectedRelPath $item) { continue }
         $full = Join-Path $root $item
         if (-not (Test-Path -LiteralPath $full)) { continue }
-        $info = Get-Item -LiteralPath $full -Force
-        if ($info.PSIsContainer -and $info.LastWriteTime -lt $cutoff) {
-            Add-Target $full "构建缓存" "file"
+        $info = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+        if ($null -eq $info) { continue }
+        $leaf = Split-Path $item -Leaf
+        $kind = ""
+        if ($info.PSIsContainer) {
+            if ($GcCacheNames -contains $leaf) { $kind = "缓存/临时目录" }
+        } else {
+            foreach ($pat in $GcFilePatterns) {
+                if ($leaf -like $pat) { $kind = "临时文件"; break }
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($kind)) { continue }
+        if ((Get-LatestWriteTime -Path $full) -lt $cutoff) {
+            Add-Target $full $kind "file"
         }
     }
 
     # 6) 预览或执行
     $totalBytes = [int64]0
     foreach ($t in $targets) { $totalBytes += $t.Size }
+    if ($SummaryOnly) {
+        return [pscustomobject]@{ Count = $targets.Count; Size = $totalBytes; Skipped = $skips.Count }
+    }
     if ($targets.Count -eq 0) {
         if (-not $Quiet) {
             $skipNote = ""
@@ -869,6 +958,10 @@ function Invoke-GarbageCollection {
                     if (-not [string]::IsNullOrWhiteSpace($still)) { throw "branch -d 未生效，可能仍有未合并提交" }
                 }
                 default {
+                    Remove-JunctionLinks -BasePath $t.Path
+                    if (Test-HasReparsePoint -Path $t.Path) {
+                        throw "目标是目录联接/符号链接，或目录内仍含联接/符号链接，保留待人工确认"
+                    }
                     Remove-Item -LiteralPath $t.Path -Recurse -Force -ErrorAction Stop
                 }
             }
@@ -905,7 +998,7 @@ switch ($Command) {
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 更新 CURRENT 版本 -> 打 tag"
         Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支"
         Write-Host "  tag             主会话直接提交到 main 后补写 CURRENT.md 版本号并打新版本 tag"
-        Write-Host "  gc              回收超期日志/旧备份/孤儿沙盒/已合并分支/构建缓存（默认预览，加 -Apply 才删除）`n"
+        Write-Host "  gc              回收超期日志/缓存/测试报告/临时文件/孤儿沙盒/已合并分支（默认预览，加 -Apply 才删除；sync 与 dispatch 自动执行）`n"
     }
 
     "doctor" {
@@ -1109,6 +1202,12 @@ switch ($Command) {
             }
         }
         Report-Check $versionOk $versionName $versionHint
+
+        $gcSummary = Invoke-GarbageCollection -SummaryOnly -Quiet
+        if ($null -ne $gcSummary -and $gcSummary.Count -gt 0) {
+            Write-Host ("  [WARN] 发现 {0} 项可回收的开发测试残留（约 {1:N2} MB），运行下方命令可立即清理；sync 与 dispatch 也会自动回收：" -f $gcSummary.Count, ($gcSummary.Size / 1MB)) -ForegroundColor Yellow
+            Write-Host ("         {0} gc -Apply" -f $RunPrefix) -ForegroundColor Yellow
+        }
 
         $gitUser = (Invoke-QuietNative { git config --get user.name })
         $gitMail = (Invoke-QuietNative { git config --get user.email })
@@ -1367,6 +1466,11 @@ switch ($Command) {
             Write-Host "    一键口令 : $($d.Prompt)" -ForegroundColor Yellow
         }
         Write-Host "`n提示：随时运行 '$RunPrefix sync' 自动巡检进度、卡死告警，并在任务完成后自动合并。`n"
+
+        # 自动垃圾回收：派发完成后顺手清理过期开发测试残留（当前 READY 任务沙盒受活跃任务保护）
+        if (-not $NoGC) {
+            Invoke-GarbageCollection -Apply -Quiet
+        }
     }
 
     "sync" {

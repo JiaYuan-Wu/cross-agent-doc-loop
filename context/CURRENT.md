@@ -16,8 +16,8 @@
 - **新增证据采集脚本** `.ai/scripts/research-probe.ps1`：一次拉取多个仓库的 Star、License、最近提交与归档状态，直接输出可粘贴的横排对比表。已解决本地代理返回 403 的问题，策略为「先绕过代理直连，失败回退系统代理」。
 - `doctor` 扩为 9 项，新增技能库索引与元数据一致性检查，以及 `context/CURRENT.md` 版本号必须等于主干最高 `vX.Y.Z` tag 的检查（尚无 tag 时跳过第 9 项）。
 - **上下文压缩恢复规程已写入规范**：`AGENTS.md` 角色 A 唤醒第 1 步与角色 B 状态声明均要求压缩或重启后重读 `CURRENT.md`、`SESSION_LOG.md` 最近 2 条、任务卡 `HANDOVER` 与命中的 `SKILL.md` 全文，禁止仅凭摘要动手。
-- **项目骨架已回灌 loop 技能**：`templates/` 与本项目同源，新项目跑一次 `init-project.ps1` 即得同一套骨架（当前 41 文件，含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/`）；技能现为 `v1.8.0`。
-- **本地垃圾自动回收已就绪**：`sync` 每次巡检结束按 7 天保留期清理超期日志、旧备份、孤儿与废弃沙盒、已合并且已归档的分支、被 `.gitignore` 忽略的构建缓存；活跃任务沙盒与未合并分支永不回收。`gc` 预览，`gc -Apply` 立即执行，`sync -NoGC` 关闭当次自动回收。
+- **项目骨架已回灌 loop 技能**：`templates/` 与本项目同源，新项目跑一次 `init-project.ps1` 即得同一套骨架（当前 41 文件，含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/`）；技能现为 `v1.9.0`。
+- **本地垃圾自动回收已就绪**：`sync`、`dispatch` 与 `collect` 收尾自动按 7 天保留期清理超期日志/备份、孤儿与废弃沙盒、已合并且已归档分支、被 `.gitignore` 忽略的缓存/测试报告/临时目录与临时文件（`dist`、`build`、`coverage`、`htmlcov`、`test-results`、`tmp`、`*.tmp`、`*.bak`、`*.log`、`.coverage` 等）；活跃任务沙盒、未合并分支、`.workbuddy/`、`docs/`、`context/` 与 tracked 文件永不回收。`gc` 预览，`gc -Apply` 立即执行，`sync -NoGC` 关闭当次自动回收；`doctor` 发现可回收残留会打印 `[WARN]` 与清理命令。
 - **流程闭环加固（D-16）**：① `collect` 在合并提交内同步写入 `CURRENT.md` 新版本号并打同号 tag，tag 失败即阻断收尾；新增 `orchestrate.ps1 tag` 供主会话直接提交后补写版本并打 tag，消除版本互锁；② `dispatch` 新增任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、`verify_cmd` 非空）、契约门禁（非 `fix/*` 要求 `02_SPEC.md` 无「待填写」且三节有内容）、依赖归档门禁，成环直接 `BLOCKED`；③ `02_SPEC.md` 模板去掉重复调研段，改为依赖与许可清单；④ 主会话收尾读取并清空 `.ai/logs/skill-gap.log`。
 - **模板端到端实测完成**：临时仓库实测 `init-project.ps1` 部署 40 文件 + `doctor` 9 项 PASS；`collect` 全流程（白名单/验收/归档/解锁/更新 CURRENT/打 tag/清沙盒）通过；`tag` 命令两条路径与幂等通过；`fix/*` 豁免契约与调研门禁通过；临时目录已清理。
 - **公开发布整理**：`cross-agent-doc-loop` 技能包完整副本放入 `docs/skills/cross-agent-doc-loop/`（`README.md` 补入 `pre-commit` 与 `AGENTS.md` 的 main 文档放行名单）；`context/` 中的本机路径与用户名已脱敏；首版 `README.md`、`docs/小白操作手册.md` 已建立；项目已推送至 GitHub 公开仓库 `JiaYuan-Wu/cross-agent-doc-loop`。
@@ -27,6 +27,7 @@
 - **破坏性操作安全边界（D-21）**：① `drop` 销毁前盘点沙盒未提交改动与 `main` 未合并提交（含 `feat/*`、`fix/*` 分支），有风险时打印清单并要求输入完整指令 `DROP <Txx>` 才继续，无风险保留 `y` 确认；② `Remove-WorktreeSafely` 拆出 `Remove-JunctionLinks` 并默认不带 `--force`，仅 `collect` 与二次确认后的 `drop` 才强制移除；③ `gc` 回收孤儿沙盒前强制核验 `.git` 可解析且工作区干净，无法核验或有改动一律 `[KEEP]` 并打印原因，`gc` 的 worktree 回收也改走安全移除以解除 Junction；④ 修复分支名解析未剔除 `git branch --list` 的 `+` 前缀导致删除静默失败的缺陷；⑤ `tag` 命令补上「`CURRENT.md` 手动预写时同样同步并暂存 `README.md`」。上游技能升 `v1.6.0`。
 - **审查闭环与流程分级（D-22）**：① 任务卡新增可选布尔字段 `review_required`，`dispatch` 校验类型并在口令中提示，`collect` 新增门禁 2.5 校验 `HANDOVER` 的 `review_spec`/`review_quality` 均为 `PASS` 且 `review_notes` 非空；② `verification-before-done` 升 1.5（TDD 最小循环 + 两阶段审查），`diagnosing-flow` 升 1.4（实现层四阶段与连续失败 3 次上限），`writing-task-cards` 升 1.4（`review_required` 判断标准），`INDEX` 升 1.6；③ `AGENTS.md` 与 `WORKFLOW_REF.md` 增 L/M、S、XS 规模分级表。上游技能升 `v1.7.0`。
 - **外部参考资料落盘（D-23）**：① 新增 `docs/references/` 目录与 `INDEX.md`（存放规则 + 资料索引表），用户给的 API 文档、字段说明、样例报文与外部链接统一按「一份资料一个文件」存放并在索引登记；② `AGENTS.md` 新增红线 8，主会话启动流增「第 0 步 参考资料落盘」与「按需查阅参考资料」贯穿拷问、调研、契约、实现与审查，角色 A 唤醒与角色 B 状态声明补读索引，缺资料设 `BLOCKED` 禁止猜接口；③ `doctor` 第 6 项纳入 `docs/references/INDEX.md` 并校验「文件 | 来源」表头，`init-project.ps1` 必检产物同步，模板 40 → 41 文件；④ `grillme` 升 1.2、`freezing-spec` 升 1.1、`INDEX` 升 1.7，`WORKFLOW_REF.md` 新增第四节，`01_INTENT.md` 增「参考资料」行，`02_SPEC.md` 头部加外部资料指向。上游技能升 `v1.8.0`。
+- **开发测试过期文件清理增强（D-24）**：① GC 覆盖面扩大：`$GcCacheNames` 由 18 项扩到 31 项，新增测试报告/覆盖率/前端缓存与临时目录（`htmlcov`、`test-results`、`test-output`、`playwright-report`、`blob-report`、`.vite`、`.svelte-kit`、`.angular`、`.cache`、`tmp`、`temp`、`.tmp`、`.temp`、`target` 等）；新增 `$GcFilePatterns` 15 个临时/测试文件通配符（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.swp`、`*.tsbuildinfo`、`.coverage`、`.eslintcache`、`.DS_Store` 等）；新增 `$GcProtectedRelPaths` 保护 `.git`、`.workbuddy`、`docs`、`context`、`.ai\scripts`、`.ai\skills`、`.ai\hooks`；② `dispatch` 末尾新增自动清理，`doctor` 发现可回收残留时打印 `[WARN]` 数量/体积与 `gc -Apply` 命令（仍为 9 项 PASS/FAIL 不变）；③ 目录残留按内部最新文件时间判过期，扫描与删除跳过/拒绝目录联接与符号链接；④ 模板 `.gitignore` 与 `init-project.ps1` 增量补齐常见开发测试临时产物与构建输出忽略规则（`/tmp/`、`/temp/`、`*.tmp`、`*.bak`、`*.log`、`*.tsbuildinfo`、`.coverage`、`htmlcov/`、`test-results/`、`playwright-report/`、`node_modules/`、`dist/`、`build/`、`coverage/`、`.cache/` 等）。上游技能升 `v1.9.0`。
 
 ## 2. 当前存在的问题与待办
 - **真实业务全流程未跑**：`dispatch` 与 `collect` 的门禁已用临时任务卡双向实测（候选不足拦截退出码 1、三候选放行退出码 0，沙盒与分支已清理），仍未用真实业务任务跑通端到端。
@@ -34,6 +35,7 @@
 - **技能缺自动化行为测试**：技能写得对不对只能人工读。已记在 `.ai/skills/INDEX.md` 的缺口表中，参考 `superpowers-evals` 思路，当前无对应宿主，暂不引入。
 - **业务需求尚未启动**：`docs/01_INTENT.md`、`docs/02_SPEC.md` 仍为骨架，`docs/tasks/` 无活跃任务。
 - **参考资料落盘靠会话遵守**：`doctor` 只校验 `docs/references/INDEX.md` 存在与索引表头，不校验每份资料是否完整、准确或已全部登记。
+- **过期清理边界**：只回收被 `.gitignore` 忽略、未被 Git 跟踪且超期的文件，目录按内部最新文件时间判断；`doctor` 只提醒不阻断，保留期默认 7 天（`$GcRetentionDays`）。
 
 ## 3. 需要用户提供 / 决策什么
 - 暂无待决策项。下一个业务需求提出时，按四步启动流走，技能会自动接力。
@@ -50,12 +52,12 @@
 - **多会话并行规范**：`100%`（AGENTS.md 第四节 + 脚本三项机制）
 - **流程技能库与接力契约**：`100%`（6 个技能 + 索引 + S1 到 S5 串联 + S0 诊断技能）
 - **开源调研阶段与结构门禁**：`100%`（模板、RC-01、候选数量校验、采集脚本、doctor 第 7 至第 9 项）
-- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能现为 `v1.7.0`，新项目 40 文件部署实测 + 全链路冒烟通过）
+- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能现为 `v1.9.0`，新项目 41 文件部署实测 + 全链路冒烟通过）
 - **版本闭环与派发门禁**：`100%`（`collect` 同提交写版本并打 tag、`tag` 命令、配置/契约/依赖门禁，均已临时仓库实测）
 - **抗压缩与热状态一致性**：`100%`（压缩恢复规程写入 `AGENTS.md`；doctor 第 9 项校验 `CURRENT.md`、`README.md` 版本号与主干最高 tag 一致，正反与无 tag 跳过实测）
-- **垃圾回收与磁盘治理**：`100%`（`gc` 预览/执行 + `sync` 自动回收 + 活跃资源与未合并分支保护；孤儿沙盒先核验干净才回收，`drop` 风险场景二次确认，均已在临时仓库实测）
+- **垃圾回收与磁盘治理**：`100%`（`gc` 预览/执行 + `sync`/`dispatch`/`collect` 自动回收 + `doctor` 残留 `[WARN]` + 活跃资源与未合并分支保护；覆盖 31 类缓存/临时目录与 15 类临时文件，联接/符号链接拒绝穿越；已在临时仓库实测旧残留清理、新文件保留、tracked 与受保护路径保留、联接目录 `[KEEP]` 且外部目录完好）
 - **配套文档规范（README / 小白操作手册）**：`100%`（规则已写入 `AGENTS.md` 与 S4 技能；首版 `README.md` 与 `docs/小白操作手册.md` 已建立）
 - **用户文档分片与并行解耦**：`100%`（分片目录 `docs/user-docs/`、任务卡 `user_doc` 必填、`dispatch`/`collect` 双向拦截、`collect` 自动汇总并同提交落 `main`，已端到端实测）
-- **外部参考资料落盘**：`100%`（`docs/references/` 与 `INDEX.md`、红线 8、主会话第 0 步与各阶段按需查阅、doctor 第 6 项索引校验，待临时仓库实测与发版）
+- **外部参考资料落盘**：`100%`（`docs/references/` 与 `INDEX.md`、红线 8、主会话第 0 步与各阶段按需查阅、doctor 第 6 项索引校验，已临时仓库实测并随 `v1.0.17` 发版）
 - **GitHub 公开发布**：`100%`（`JiaYuan-Wu/cross-agent-doc-loop`，根目录为项目骨架，`docs/skills/cross-agent-doc-loop/` 为技能包副本，`context/` 已脱敏）
 - **业务功能开发**：`0%`（等待首个需求启动）

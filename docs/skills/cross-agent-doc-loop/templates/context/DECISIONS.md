@@ -137,3 +137,12 @@
   4. `grillme` 升 1.2、`freezing-spec` 升 1.1：收到资料先落盘再拷问；外部接口字段以落盘资料为准，禁止凭空编写第三方接口；`INDEX` 升 1.7；`01_INTENT.md` 增「参考资料」行，`02_SPEC.md` 头部增加外部资料指向。
 - **原因**：用户提供的接口文档只留在聊天记录里，上下文压缩或换会话后即丢失，不同子会话各自凭记忆转述会出现字段名、错误码不一致；`docs/` 是唯一事实来源，外部原始资料必须与需求、契约分开存放并建立可检索的索引。
 - **边界**：`doctor` 只校验索引文件存在与表头存在，不校验每份资料的真实性或是否登记完整；资料原文的准确性由提供方负责，会话只做保存与要点摘录；并行任务默认由主会话在 `main` 落盘，子会话新增资料须列入任务卡 `whitelist`；`doctor` 仍为 9 项；本改动对应技能 `v1.8.0`。
+
+## D-23：开发测试过期文件清理增强（扩大回收范围、自动触发、体检预警）
+- **结论**：
+  1. GC 覆盖面扩大：`$GcCacheNames` 由 18 项扩到 31 项，新增测试报告/覆盖率/前端缓存与临时目录（`htmlcov`、`test-results`、`test-output`、`playwright-report`、`blob-report`、`.vite`、`.svelte-kit`、`.angular`、`.cache`、`tmp`、`temp`、`.tmp`、`.temp`、`target` 等）；新增 `$GcFilePatterns` 15 个临时/测试文件通配符（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.swp`、`*.tsbuildinfo`、`.coverage`、`.eslintcache`、`.DS_Store` 等）；新增 `$GcProtectedRelPaths` 保护 `.git`、`.workbuddy`、`docs`、`context`、`.ai\scripts`、`.ai\skills`、`.ai\hooks`。
+  2. 自动触发补齐：原 `sync` 与 `collect` 收尾已自动清理，本轮新增 `dispatch` 末尾自动清理；`doctor` 第 9 项之后以 `[WARN]` 提示可回收残留数量、体积与 `gc -Apply` 命令（不参与 PASS/FAIL，仍为 9 项）。
+  3. 判定更稳：目录类残留用内部最新文件时间判断是否过期；删除目录前检查联接与符号链接，发现即保留并 `[KEEP]`；所有残留仍必须同时满足「被 `.gitignore` 忽略」「未被 Git 跟踪」「早于保留期」。
+  4. 模板 `.gitignore` 补充 `/tmp/`、`/temp/`、`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage`、`htmlcov/`、`test-results/`、`playwright-report/` 等忽略规则，`init-project.ps1` 对老项目增量补齐同一组缺失行。
+- **原因**：原 GC 只识别少数固定缓存目录与 `.ai/logs` 日志，测试报告、覆盖率、临时目录与 `*.tmp` 类文件不在回收范围，项目开发中仍会持续堆积；自动清理只在 `sync` 触发，`dispatch` 与日常体检看不到垃圾预警；目录 `LastWriteTime` 在文件原位修改时不会更新，可能误删仍在使用的缓存。
+- **边界**：tracked 文件永不删除；`node_modules`、`.venv`、`venv` 等昂贵依赖不在回收名单，避免长期依赖被清；保留期仍默认 7 天，可在 `orchestrate.ps1` 顶部 `$GcRetentionDays` 调整；`doctor` 的 `[WARN]` 不改变 9 项 PASS/FAIL 计数；本改动对应技能 `v1.9.0`。

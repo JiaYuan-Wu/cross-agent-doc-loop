@@ -166,24 +166,27 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `$SmokeTestCmd` | `""` | Squash 合并后、Commit 提交前的主干冒烟命令，留空跳过 |
 | `$HeadlessAgentCmd` | `""` | 无头子会话命令模板，留空只建沙盒打印口令 |
 | `$StallMinutes` | `10` | `RUNNING` 日志超过该分钟数无更新则标记 `STALLED` |
-| `$GcRetentionDays` | `7` | 垃圾回收保留期，早于该天数的日志、备份、孤儿沙盒与构建缓存才会被清理 |
-| `$GcCacheNames` | `__pycache__`、`.pytest_cache`、`dist`、`build` 等 18 项 | 允许回收的构建/测试缓存目录名，仅当已被 `.gitignore` 忽略时才生效 |
+| `$GcRetentionDays` | `7` | 垃圾回收保留期，早于该天数的日志、备份、孤儿沙盒、开发测试残留与构建缓存才会被清理 |
+| `$GcCacheNames` | `__pycache__`、`.pytest_cache`、`dist`、`build`、`.cache`、`tmp`、`temp` 等 31 项 | 允许回收的缓存/测试报告/临时目录名，仅当已被 `.gitignore` 忽略且未被跟踪时才生效；`node_modules`、`.venv` 等昂贵依赖不在列表内，永不回收 |
+| `$GcFilePatterns` | `*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.swp`、`*.tsbuildinfo`、`.coverage`、`.DS_Store` 等 15 项 | 允许回收的临时/测试文件通配符，仅当已被 `.gitignore` 忽略且未被跟踪时才生效 |
+| `$GcProtectedRelPaths` | `.git`、`.workbuddy`、`docs`、`context`、`.ai\scripts`、`.ai\skills`、`.ai\hooks` | 受保护路径前缀，即使被忽略也绝不进入回收清单 |
 | `$GcBranchPrefixes` | `feat`、`fix` | 允许按「已合并且任务卡已归档」回收的分支前缀 |
 
-### 5. 垃圾回收规则（`gc` 与 `sync` 自动执行）
+### 5. 垃圾回收规则（`gc`、`sync`、`dispatch` 自动执行）
 
 | 类别 | 回收对象 | 判定条件 | 永久保留 |
 | :--- | :--- | :--- | :--- |
 | 运行时残留 | `.ai/logs/*.log`、`backup-*`、`.squash_allowlist` | 日志与备份早于保留期；allowlist 超过 1 天 | `skill-gap.log` |
 | 沙盒残留 | `../<repo>-wt-Txx` | 任务卡不存在或已归档，且沙盒无未提交改动；未注册目录需含 `.ai/scripts/orchestrate.ps1`，且必须能核验 `.git` 可解析、`git status --porcelain` 为空 | 活跃任务沙盒（任何非归档状态）；无法核验状态或有未提交改动的孤儿沙盒 |
 | 分支残留 | `feat/Txx-*`、`fix/Txx-*` | 已合并进 `main` 且任务卡已归档 | 未合并分支（只提示，不删除） |
-| 构建缓存 | `__pycache__`、`.pytest_cache`、`dist`、`build` 等 | 被 `.gitignore` 忽略且最后修改早于保留期 | 任何 tracked 目录 |
+| 开发测试残留 | 缓存/测试报告/临时目录（`__pycache__`、`.pytest_cache`、`coverage`、`htmlcov`、`test-results`、`playwright-report`、`dist`、`build`、`.cache`、`tmp`、`temp` 等）与临时文件（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage`、`.DS_Store` 等） | 已被 `.gitignore` 忽略、未被 Git 跟踪，且最新修改时间早于保留期（目录按内部最新文件时间计算） | 受保护路径（`.workbuddy/`、`docs/`、`context/` 等）、所有 tracked 文件、`node_modules` / `.venv` 等昂贵依赖 |
 
 执行约束：
 1. 只在 `main` 分支、主仓库根目录执行；脚本检测到 Worktree 沙盒（`.git` 为文件）会直接拒绝运行。
-2. `gc` 默认只打印清单，不删除；`gc -Apply` 才执行。`sync` 每次巡检自动执行删除（可加 `-NoGC` 关闭）。
-3. 删除沙盒统一先解除 Junction 映射再走 `git worktree remove`：默认不带 `--force`，只有 `collect`（已过脏检查）与用户二次确认后的 `drop` 才带 `--force`；删除后补 `git worktree prune`。删除分支走 `git branch -d`，失败即保留并打印原因。
+2. `gc` 默认只打印清单，不删除；`gc -Apply` 才执行。`sync` 与 `dispatch` 每次自动执行删除（可加 `-NoGC` 关闭），`collect` 收尾重跑 `sync` 时同样自动清理。`doctor` 为只读体检，发现可回收残留时打印 `[WARN]` 与 `gc -Apply` 命令，不参与 PASS/FAIL 判定。
+3. 删除沙盒统一先解除 Junction 映射再走 `git worktree remove`：默认不带 `--force`，只有 `collect`（已过脏检查）与用户二次确认后的 `drop` 才带 `--force`；删除后补 `git worktree prune`。删除分支走 `git branch -d`，失败即保留并打印原因。删除缓存/临时目录前会解除已知 Junction，若目标本身是联接或目录内仍有联接、符号链接，则保留并在 `[KEEP]` 中提示。
 4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收；`gc -Apply` 会在结尾追加 `worktree prune`。孤儿沙盒如有未提交改动或无法核验，会出现在跳过清单并提示人工处理。
+5. 模板 `.gitignore` 与 `init-project.ps1` 自带常见开发测试残留忽略规则（`/tmp/`、`/temp/`、`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage`、`htmlcov/`、`test-results/`、`playwright-report/`、`node_modules/`、`dist/`、`build/`、`coverage/`、`.cache/` 等），老项目增量升级时自动补齐缺失行，确保这些文件能被 Git 忽略并被 GC 纳入回收范围；`node_modules/` 仅忽略、不回收。
 
 ### 6. 规模分级与 `fix/*` 小 Bug 快速通道规则
 
@@ -208,7 +211,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
 - **版本 tag（每次改动必递增）**：`collect` 在合并提交内同步写入 `context/CURRENT.md` 新版本号（并同步 `README.md` 的「当前版本」行）后打同号 tag，主会话直接提交到 `main` 后运行 `orchestrate.ps1 tag` 自动补写并打 tag。版本号只认 `main` 一处，会话不自定版本，不同内容禁止复用同一版本号，tag 失败禁止宣布完成。
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
-- **垃圾回收**：`sync` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），主仓库不在 `main` 时整体跳过；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
+- **垃圾回收**：`sync` 与 `dispatch` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），`collect` 收尾重跑 `sync` 时同样清理，主仓库不在 `main` 时整体跳过；`doctor` 发现可回收残留会输出 `[WARN]` 与 `gc -Apply` 命令；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
 
 ---
 

@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-28 | Agent: WorkBuddy | 开发测试过期文件清理增强（扩大回收范围、自动触发、体检预警、联接保护）
+- **改动摘要**：① 模板优先（先改上游 `~/.agents/skills/cross-agent-doc-loop/` 再回灌项目并重建副本）：`orchestrate.ps1` 的 GC 扩充 `$GcCacheNames` 到 31 项（测试报告/覆盖率/前端缓存/临时目录），新增 `$GcFilePatterns` 15 个临时文件通配符与 `$GcProtectedRelPaths` 受保护路径；`dispatch` 末尾新增自动 GC；`doctor` 增加可回收残留 `[WARN]`（调用 `SummaryOnly`，不改 9 项判定）；目录过期时间按内部最新文件判断并跳过联接，删除前拒绝穿越目录联接/符号链接；模板 `.gitignore` 与 `init-project.ps1` 补齐常见开发测试临时产物与构建输出忽略规则；② 规范层：`AGENTS.md` 垃圾回收段、`WORKFLOW_REF.md` 配置表与回收规则表同步；③ 文档与账本：`README.md`、`docs/小白操作手册.md`、`docs/PROJECT_MAP.md`、模板决策追加 D-23、项目追加 D-24，技能升 `v1.9.0`；④ 技能副本整体重建并脱敏。
+- **验证结果**：临时仓库端到端实测通过：① `init-project.ps1` 部署 41 文件 + `doctor` 9 项 PASS；② 构造 10 天前的过期 `dist`、`build`（内含目录联接）、`test-results`、`htmlcov`、`.pytest_cache`、`tmp` 与 `foo.tmp`，`gc` 预览列出 7 项，新鲜 `out/` 不列入；③ `doctor` 输出 `[WARN] 发现 7 项可回收...` 并仍 PASS 退出码 0；④ `gc -Apply` 清理 6 项，含联接的 `build` 被 `[KEEP]` 且外部目标目录文件完好；⑤ 新鲜 `out/`、被跟踪的 `keep.log`、`.workbuddy/old.tmp`、`docs/old.tmp`、`context/old.tmp` 均保留；⑥ 再建 10 天前的 `temp/` 运行 `sync -NoAutoMerge`，自动删除；⑦ 临时目录与测试脚本已清理。项目侧 `doctor` 9 项 PASS。
+- **遗留 / 下一步**：真实业务端到端流程仍未跑；清理仅覆盖被 `.gitignore` 忽略且超期的文件，保留期默认 7 天；含联接/符号链接的缓存目录需人工确认。
+
 ## 2026-12-26 | Agent: WorkBuddy | 外部参考资料落盘（docs/references 目录、按需查阅、缺资料禁止猜接口）
 - **改动摘要**：① 模板优先（先改上游 `~/.agents/skills/cross-agent-doc-loop/` 再回灌项目并重建副本）：新增 `templates/docs/references/INDEX.md`（存放规则与资料索引表），`init-project.ps1` 必检产物增加该文件，模板 40 → 41 文件；`orchestrate.ps1` 的 `doctor` 第 6 项纳入 `docs/references/INDEX.md` 并校验「文件 | 来源」索引表头；② 规范层：`AGENTS.md` 新增红线 8，角色 A 唤醒与角色 B 状态声明补读索引，新需求启动流新增第 0 步落盘与各阶段按需查阅；`WORKFLOW_REF.md` 新增第四节；`docs/01_INTENT.md` 增「参考资料」行，`docs/02_SPEC.md` 头部加外部资料指向，模板 `context/DECISIONS.md` 追加 D-22；③ 技能层：`grillme` 升 1.2、`freezing-spec` 升 1.1、`INDEX` 升 1.7；④ 文档与账本：`README.md`、`docs/小白操作手册.md`（新增第 10 节与报错对照）、`docs/PROJECT_MAP.md`、`context/CURRENT.md` 同步，项目追加 D-23；⑤ 技能副本整体重建并脱敏 `SKILL.md`。
 - **验证结果**：临时仓库端到端实测通过：① `init-project.ps1` 部署 41 文件 + `doctor` 9 项 PASS；② 将 `docs/references/INDEX.md` 的索引表头替换成 `name | src` 后 `doctor` 第 6 项 `[FAIL]`，提示「参考索引问题: docs/references/INDEX.md 缺少「文件 | 来源」索引表头」，退出码 1；③ 恢复模板后 `doctor` 9 项 PASS，退出码 0；④ 临时目录已清理。项目侧提交打 tag 后 `doctor` 9 项 PASS。

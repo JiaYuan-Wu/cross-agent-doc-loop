@@ -173,3 +173,13 @@
   4. `grillme` 升 1.2（收到资料先落盘再拷问）、`freezing-spec` 升 1.1（外部字段以落盘资料为准，禁项补「禁止凭空编写第三方接口」）、`INDEX` 升 1.7；`WORKFLOW_REF.md` 增第四节，`01_INTENT.md` 增「参考资料」行，`02_SPEC.md` 头部加外部资料指向，`protocol-details.md` 同步；`README.md`、`docs/小白操作手册.md`、`docs/PROJECT_MAP.md` 与模板决策同步。
 - **原因**：用户提供的接口文档只留在聊天记录里，上下文压缩或换会话后即丢失，不同子会话各自凭记忆转述会出现字段名、错误码不一致；`docs/` 是唯一事实来源，外部原始资料必须与需求、契约分开存放并建立可检索的索引，后续按需查阅原文才能保证实现与外部接口一致。
 - **边界**：`doctor` 只校验索引文件存在与「文件 | 来源」表头，不校验每份资料是否完整、准确或已全部登记；资料原文准确性由提供方负责；参考资料默认由主会话在 `main` 落盘，子会话新增资料须列入任务卡 `whitelist`；上游技能升 `v1.8.0`（对应项目 `v1.0.17`）。
+
+## D-24：开发测试过期文件清理增强（扩大回收范围、自动触发、体检预警、联接保护）
+- **结论**：
+  1. `$GcCacheNames` 由 18 项扩到 31 项：新增 `htmlcov`、`test-results`、`test-output`、`playwright-report`、`blob-report`、`.vite`、`.svelte-kit`、`.angular`、`.cache`、`tmp`、`temp`、`.tmp`、`.temp`、`target` 等测试报告、覆盖率、前端缓存与临时目录；新增 `$GcFilePatterns` 15 个临时/测试文件通配符（`*.tmp`、`*.temp`、`*.bak`、`*.orig`、`*.rej`、`*.log`、`*.swp`、`*.swo`、`*~`、`*.tsbuildinfo`、`.coverage`、`.eslintcache`、`.stylelintcache`、`.DS_Store`、`Thumbs.db`）；新增 `$GcProtectedRelPaths` 保护 `.git`、`.workbuddy`、`docs`、`context`、`.ai\scripts`、`.ai\skills`、`.ai\hooks`。
+  2. 自动触发补齐：`sync` 与 `collect` 收尾原有自动清理，本轮为 `dispatch` 末尾追加自动清理；`doctor` 在 9 项检查后调用 `Invoke-GarbageCollection -SummaryOnly`，发现可回收残留时打印 `[WARN]`（数量、体积、可直接复制的 `gc -Apply` 命令），不参与 PASS/FAIL 判定，仍为 9 项。
+  3. 判定与删除更稳：目录残留按内部最新修改时间（跳过联接）判断是否过期；扫描与删除均跳过或拒绝目录联接与符号链接，发现即保留并在 `[KEEP]` 说明；删除缓存/临时目录前仍先解除已知 Junction；所有残留必须同时满足「被 `.gitignore` 忽略」「未被 Git 跟踪」「早于保留期」。
+  4. 模板 `.gitignore` 补充常见开发测试临时产物与构建输出忽略规则（`/tmp/`、`/temp/`、`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage`、`htmlcov/`、`test-results/`、`playwright-report/`、`node_modules/`、`dist/`、`build/`、`coverage/`、`.cache/` 等），`init-project.ps1` 对老项目增量补齐同一组缺失行；`node_modules/` 只忽略不回收。
+  5. 文档与技能同步：`AGENTS.md` 垃圾回收段、`WORKFLOW_REF.md` 配置表与回收规则表、`README.md`、`docs/小白操作手册.md`、`docs/PROJECT_MAP.md` 更新；上游技能升 `v1.9.0`，模板决策追加 D-23。
+- **原因**：原 GC 只识别少数固定缓存目录与 `.ai/logs` 日志，测试报告、覆盖率、前端缓存、临时目录与 `*.tmp` 类文件不在回收范围，开发中仍会持续堆积；自动清理只在 `sync` 触发，`dispatch` 后与日常体检看不到垃圾状态；目录 `LastWriteTime` 在文件原位修改时不更新，且递归遍历联接有误删外部目录的风险。
+- **边界**：tracked 文件永不删除；`node_modules`、`.venv`、`venv` 等昂贵依赖不在回收名单；保留期仍默认 7 天，可在 `orchestrate.ps1` 顶部 `$GcRetentionDays` 调整；`doctor` 的 `[WARN]` 不改变 9 项 PASS/FAIL 计数；含联接/符号链接的目录会保留并提示人工确认；上游技能升 `v1.9.0`（对应项目 `v1.0.18`）。

@@ -86,7 +86,7 @@ Get-ChildItem -Path $TemplatesDir -Recurse -Force -File | ForEach-Object {
     # 对已存在项目的 .gitignore 与 .gitattributes 默认执行无损增量追加，避免跳过导致 STATE.md 死锁
     if ((Test-Path $dst) -and (-not $Force)) {
         if ($rel -eq ".gitignore") {
-            $added = Merge-LinesIfMissing -FilePath $dst -RequiredLines @(".ai/logs/", "docs/STATE.md", ".workbuddy/") -CommentHeader "# Cross-Agent Doc Loop 自动忽略规则"
+            $added = Merge-LinesIfMissing -FilePath $dst -RequiredLines @(".ai/logs/", "docs/STATE.md", ".workbuddy/", "/tmp/", "/temp/", "*.tmp", "*.temp", "*.bak", "*.orig", "*.rej", "*.log", "*.tsbuildinfo", ".eslintcache", ".stylelintcache", ".coverage", "htmlcov/", "test-results/", "playwright-report/", "node_modules/", "dist/", "build/", "coverage/", ".cache/") -CommentHeader "# Cross-Agent Doc Loop 自动忽略规则"
             Write-Host "  [MERGE] .gitignore 已存在，安全补齐 $added 条必须忽略项。" -ForegroundColor DarkCyan
             return
         }

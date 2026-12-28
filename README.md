@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.17`（项目骨架），技能包版本：`v1.8.0`。
+当前版本：`v1.0.17`（项目骨架），技能包版本：`v1.9.0`。
 
 ## 已具备的能力
 
@@ -20,7 +20,8 @@
 | 审查门禁与规模分级 | 任务卡 `review_required` 字段 | 跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`，`collect` 校验 `HANDOVER` 的 `review_spec`、`review_quality` 为 `PASS` 且 `review_notes` 非空；L/M、S、XS 三级分流，小改动走轻流程 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
-| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长提醒）、入口与参考索引及用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性 |
+| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长提醒）、入口与参考索引及用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性；发现可回收残留时额外输出 `[WARN]` 与清理命令 |
+| 开发测试过期文件清理 | `orchestrate.ps1 gc` 与自动触发 | 回收超过 7 天的日志/备份、孤儿与废弃沙盒、已合并且已归档分支，以及被 `.gitignore` 忽略且超期的缓存/测试报告/临时目录（`dist`、`build`、`coverage`、`htmlcov`、`test-results`、`playwright-report`、`.cache`、`tmp`、`temp` 等）与临时文件（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage` 等）；`sync`、`dispatch` 与 `collect` 收尾自动执行，`gc` 可先预览后 `-Apply`，删除目录前拒绝穿过目录联接与符号链接 |
 | 外部参考资料落盘 | `docs/references/` 与 `docs/references/INDEX.md` | 用户给的 API 文档、字段说明、样例报文与外部链接统一存进 `docs/references/`，一份资料一个文件并在 `INDEX.md` 登记来源与日期；主会话先落盘再进入需求流程，各阶段按需查阅，子会话缺资料设 `BLOCKED`，禁止猜接口 |
 | 用户文档分片与自动汇总 | `docs/user-docs/` 与两份共享文档的自动标记区块 | 用户可见改动写任务专属分片，任务卡 `user_doc` 填分片路径；`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 并同提交落 `main`，共享文档不写进白名单，并行任务不再互相冲突 |
 | 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 41 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/` 分片目录） |
@@ -90,4 +91,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 - 流程规则的执行依赖 Agent 遵守 `AGENTS.md` 与技能说明；脚本门禁覆盖文件白名单、验收命令、依赖关系、调研结构、版本一致性与用户文档分片格式等可机械校验的部分。
 - 用户文档分片需按固定格式编写（一级标题、`## README 摘要`、`## 小白操作手册` 三处齐全且非空），格式不合格时 `collect` 会拦截合并。
 - 参考资料落盘依赖会话遵守；`doctor` 只校验 `docs/references/INDEX.md` 存在且带「文件 | 来源」表头，不校验每份资料是否完整、准确或已全部登记。
+- 过期文件清理只处理被 `.gitignore` 忽略、未被 Git 跟踪且早于保留期（默认 7 天）的本地文件；`node_modules`、`.venv` 等昂贵依赖与受保护目录（`.workbuddy/`、`docs/`、`context/` 等）永不回收；保留期可在 `.ai/scripts/orchestrate.ps1` 顶部 `$GcRetentionDays` 调整。
 - 仓库未附加开源许可证文件，默认保留所有权利；如需再分发或商用，请先联系仓库作者。

@@ -19,3 +19,29 @@ venv/
 .DS_Store
 Thumbs.db
 *.swp
+
+# 开发与测试临时产物（过期后由 orchestrate.ps1 gc 自动清理）
+/tmp/
+/temp/
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.log
+*.tsbuildinfo
+.eslintcache
+.stylelintcache
+.coverage
+htmlcov/
+test-results/
+playwright-report/
+*.swo
+*~
+
+# 常见构建与缓存目录（过期后由 orchestrate.ps1 gc 自动清理，node_modules 永不回收）
+node_modules/
+dist/
+build/
+coverage/
+.cache/

@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.8.0**（对应项目基线 v1.0.17）。变更记录见文末。
+**当前版本：v1.9.0**（对应项目基线 v1.0.18）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -51,7 +51,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 | “把 T01 合并进来 / 验收” | 运行 `orchestrate.ps1 collect T01`，通过后自动更新 `CURRENT.md` 版本并打 tag，再刷新 `context/CURRENT.md` 其余热状态 |
 | “我刚直接提交了文档/规范到 main” | 运行 `orchestrate.ps1 tag` 自动补写 `CURRENT.md` 版本号并打新 tag，禁止漏 tag 宣布完成 |
 | “T01 写崩了，重来” | 运行 `orchestrate.ps1 drop T01` 清理沙盒与分支后重新 `dispatch` |
-| “磁盘/临时文件占太多了 / 清一下垃圾” | 运行 `orchestrate.ps1 gc` 先看清单，确认后 `gc -Apply`；`sync` 每次已自动回收 7 天前的日志、孤儿沙盒与构建缓存 |
+| “磁盘/临时文件占太多了 / 清一下垃圾” | 运行 `orchestrate.ps1 gc` 先看清单，确认后 `gc -Apply`；`sync`、`dispatch` 与 `collect` 收尾会自动回收 7 天前的日志、孤儿沙盒、缓存/测试报告与临时文件，`doctor` 发现可回收残留会打 `[WARN]` |
 | “报错了 / 卡住了 / 门禁不让过” | 先读 `.ai/skills/diagnosing-flow/SKILL.md` 的拦截对照表，定位根因再动手 |
 
 ## 日常开发运行规程（详见 [protocol-details.md](./references/protocol-details.md)）
@@ -61,7 +61,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
    `参考资料落盘 (docs/references/ 与 INDEX.md)` → `GrillMe (01_INTENT.md)` → `开源调研与取舍 (03_RESEARCH.md 的 RC-xx)` → `契约冻结 (02_SPEC.md，freezing-spec)` → `拆卡与 dispatch` → `子会话在 feat/Txx-* 或 fix/Txx-* 隔离开发并填 HANDOVER (含 context_notes，严禁直接改 context/)` → `collect <Txx> 硬门禁合并归档 + 自动汇总用户文档分片 + 自动写入 CURRENT 版本并打 tag` → `主会话刷新 context/CURRENT.md 与 SESSION_LOG.md`。用户给出的 API 文档、字段说明、样例报文与外部链接，先存 `docs/references/` 并登记索引，再进入后续步骤。
 3. **2 文件以内小 Bug**：可跳过 `01_INTENT` / `03_RESEARCH` / `02_SPEC`，直接建极简 `Txx` 任务卡（`branch: fix/Txx-slug`，`research_id` 留空自动豁免）走 `dispatch` → `collect`，禁止绕过门禁。
 4. **非业务能力一律先调研**：工具类、协议、算法、集成、解析、调度、日志、鉴权等，换一家公司不需要重写的能力，禁止手搓。未落 `RC-xx` 结论前 `dispatch` 会物理拦截。
-5. **本地垃圾自动回收**：`sync` 每次巡检结束自动清理超过 7 天的日志与备份、孤儿与废弃沙盒、已合并且已归档的分支、被忽略的构建缓存；活跃任务沙盒与未合并分支永不回收。手动预览 `gc`，执行 `gc -Apply`，关闭当次自动回收用 `sync -NoGC`。
+5. **本地垃圾自动回收**：`sync`、`dispatch` 与 `collect` 收尾自动清理超过 7 天的日志与备份、孤儿与废弃沙盒、已合并且已归档的分支、被 `.gitignore` 忽略的缓存/测试报告/临时目录与临时文件（`tmp/`、`*.tmp`、`*.bak`、`*.log`、`.coverage`、`test-results/` 等）；活跃任务沙盒、未合并分支、`.workbuddy/`、`docs/`、`context/` 与 tracked 文件永不回收。`doctor` 发现可回收残留会打印 `[WARN]` 与可直接复制的命令；手动预览 `gc`，执行 `gc -Apply`，关闭当次自动回收用 `sync -NoGC` 或 `dispatch -NoGC`。
 
 ## 流程技能库（`.ai/skills/`，按需加载）
 
@@ -92,6 +92,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.9.0 | 2026-12-28 | 开发测试过期文件清理增强：`$GcCacheNames` 扩到 31 项（新增测试报告、覆盖率、前端缓存与 `tmp`/`temp` 等临时目录），新增 `$GcFilePatterns` 15 个临时文件通配符（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage` 等）与 `$GcProtectedRelPaths` 受保护路径（`.workbuddy`、`docs`、`context` 等）；`dispatch` 末尾新增自动回收，`doctor` 发现可回收残留时输出 `[WARN]` 与 `gc -Apply` 命令（仍为 9 项）；目录残留按内部最新修改时间判定过期，删除前检查目录联接与符号链接；模板 `.gitignore` 与 `init-project.ps1` 增量补齐常见开发测试临时产物忽略规则；`AGENTS.md`、`WORKFLOW_REF.md`、`README.md`、`docs/小白操作手册.md` 同步 |
 | 1.8.0 | 2026-12-26 | 外部参考资料落盘：新增模板 `docs/references/INDEX.md`（存放规则与资料索引表），`init-project.ps1` 必检产物增加该文件（模板共 41 个文件）；`AGENTS.md` 新增红线 8「参考资料必须落盘」并在主会话启动流加第 0 步、角色 A 唤醒与角色 B 状态声明补读 `docs/references/INDEX.md`；`doctor` 第 6 项纳入 `docs/references/INDEX.md` 并校验「文件 \| 来源」索引表头；`grillme` 升 1.2、`freezing-spec` 升 1.1（缺资料禁止猜第三方接口）、`INDEX` 升 1.7；`WORKFLOW_REF.md` 新增第四节、`01_INTENT.md`/`02_SPEC.md` 模板与 `protocol-details.md` 同步 |
 | 1.7.0 | 2026-12-26 | 审查闭环与流程分级：任务卡新增可选布尔字段 `review_required`，`dispatch` 校验类型并在口令中提示，`collect` 新增门禁 2.5 校验 `HANDOVER` 的 `review_spec`/`review_quality` 为 `PASS` 且 `review_notes` 非空；`verification-before-done` 升 1.5（TDD 最小循环 + 两阶段审查）、`diagnosing-flow` 升 1.4（实现层四阶段与三次上限）、`writing-task-cards` 升 1.4（`review_required` 判断标准），`INDEX` 升 1.6；`AGENTS.md` 与 `WORKFLOW_REF.md` 增 L/M、S、XS 规模分级，模板决策追加 D-21 |
 | 1.6.0 | 2026-12-26 | 破坏性操作安全边界：`drop` 销毁前盘点未提交改动与未合并提交，有风险时必须输入完整指令 `DROP <Txx>` 二次确认，并补齐 `fix/Txx*` 分支清理；`Remove-WorktreeSafely` 默认不带 `--force` 并返回移除结果，`collect` 与确认后的 `drop` 才强制移除；`gc` 回收孤儿沙盒前强制核验 `.git` 可解析且工作区干净，无法核验一律保留并提示，`gc` 的 worktree 回收改走安全移除并先解除 Junction，跳过项明细在无目标时也展示；分支名解析统一剥离 `git branch --list` 的 `*`/`+` 前缀，修复 worktree 尚存时分支删除静默失败；`tag` 命令在 `CURRENT.md` 已手动改为新版本时也单独核对并同步 `README.md` 后一同提交 |
