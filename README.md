@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.19`（项目骨架），技能包版本：`v1.9.0`。
+当前版本：`v1.0.19`（项目骨架），技能包版本：`v1.11.0`。
 
 ## 已具备的能力
 
@@ -19,6 +19,7 @@
 | 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 与 `help` 八个命令 |
 | 审查门禁与规模分级 | 任务卡 `review_required` 字段 | 跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`，`collect` 校验 `HANDOVER` 的 `review_spec`、`review_quality` 为 `PASS` 且 `review_notes` 非空；L/M、S、XS 三级分流，小改动走轻流程 |
 | 定位提速与轻量化 | `fix/*` 的 `repro_cmd`、`root_cause` 与体量预算 | 修复任务必须填写复现命令与一句话根因，`collect` 门禁 2.6 硬校验，根因归档写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md` 供检索；依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积与传递依赖；`doctor` 对 `AGENTS.md`、技能与脚本超预算打印 `[WARN]`，`collect` 对单任务改动超过 8 文件或约 400 行打印 `[BUDGET]`，均不阻断 |
+| 项目地图归档链接 | `docs/PROJECT_MAP.md` 任务号列 | `collect` 归档任务卡时在模块登记表追加一行，任务号自动生成指向 `docs/archive/<YYYY-MM>/` 归档任务卡的相对链接，点开即可查看 `HANDOVER` 回执与根因；路径分段自动 URL 编码，归档文件缺失时退回纯文本任务号 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
 | 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长与文档/脚本超体量预算的 `[WARN]`）、入口与参考索引及用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性；发现可回收残留时额外输出 `[WARN]` 与清理命令 |
@@ -94,4 +95,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 - 参考资料落盘依赖会话遵守；`doctor` 只校验 `docs/references/INDEX.md` 存在且带「文件 | 来源」表头，不校验每份资料是否完整、准确或已全部登记。
 - 过期文件清理只处理被 `.gitignore` 忽略、未被 Git 跟踪且早于保留期（默认 7 天）的本地文件；`node_modules`、`.venv` 等昂贵依赖与受保护目录（`.workbuddy/`、`docs/`、`context/` 等）永不回收；保留期可在 `.ai/scripts/orchestrate.ps1` 顶部 `$GcRetentionDays` 调整。
 - 定位提速与轻量化中的体量提醒（`[WARN]` 与 `[BUDGET]`）只提示不阻断，阈值可在 `.ai/scripts/orchestrate.ps1` 顶部调整；根因内容是否准确无法由脚本判断，合并后由主会话收尾复盘抽查；`fix/*` 的 `repro_cmd` 与 `root_cause` 非空校验只针对修复任务。
+- 项目地图归档链接只对之后新归档的任务生效，历史行保持纯文本任务号；归档文件被手工删除时链接会失效。
 - 仓库未附加开源许可证文件，默认保留所有权利；如需再分发或商用，请先联系仓库作者。

@@ -491,7 +491,7 @@ function Unlock-DependentTasks {
 }
 
 function Update-ProjectMap {
-    param($Doc)
+    param($Doc, [string]$ArchiveRelPath = "")
     $utf8NoBom = New-Object Text.UTF8Encoding($false)
     if (-not (Test-Path $MapFile)) {
         $header = "# PROJECT_MAP — 项目模块与接口地图`n`n<!-- MAP-TABLE-START -->`n| 归档日期 | 任务号 | 核心模块与交付文件 | 对外暴露接口 / 能力摘要 |`n| :--- | :--- | :--- | :--- |`n<!-- MAP-TABLE-END -->`n"
@@ -509,7 +509,17 @@ function Update-ProjectMap {
     }
     $filesCell = Format-MarkdownCell $files
     $ifaceCell = Format-MarkdownCell $iface
-    $row = "| $(Get-Date -Format 'yyyy-MM-dd') | ``$($Doc.task_id)`` | ``$filesCell`` | $ifaceCell |"
+    # 任务号单元格链接到归档任务卡，便于从项目地图一键回看 HANDOVER 回执
+    $taskCell = "``$($Doc.task_id)``"
+    if (-not [string]::IsNullOrWhiteSpace($ArchiveRelPath)) {
+        $segments = @((($ArchiveRelPath -replace '\\', '/').TrimStart('/') -split '/') |
+            Where-Object { $_ -ne "" } |
+            ForEach-Object { ([System.Uri]::EscapeDataString($_)).Replace("(", "%28").Replace(")", "%29") })
+        if ($segments.Count -gt 0) {
+            $taskCell = "[$taskCell]($($segments -join '/'))"
+        }
+    }
+    $row = "| $(Get-Date -Format 'yyyy-MM-dd') | $taskCell | ``$filesCell`` | $ifaceCell |"
 
     $existing = Get-Content $MapFile -Raw -Encoding UTF8
     if ($existing -match '(?s)(<!-- MAP-TABLE-START -->)(.*?)(<!-- MAP-TABLE-END -->)') {
@@ -1909,15 +1919,18 @@ $($rows -join "`n")
         # 步骤 6：移动式归档（仅保留 main 冻结正文 + 沙盒 HANDOVER 回执，防止归档文档被篡改） + 自动更新 PROJECT_MAP + 解锁下一波次
         Write-Host "[5/6] 正在移动归档任务文档、更新 PROJECT_MAP 并解锁后续波次..." -ForegroundColor Cyan
         $mergedTaskFile = Join-Path $TasksDir $mainTaskFile.Name
+        $archiveRelPath = ""
         if (Test-Path $mergedTaskFile) {
             $archivedRaw = $mainTaskRaw -replace '(?m)^status:\s*[A-Z_]+', 'status: ARCHIVED'
             if ($wtHandoverSection -and ($archivedRaw -match '(?s)<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->')) {
                 $archivedRaw = [regex]::Replace($archivedRaw, '(?s)<!-- HANDOVER-START -->.*?<!-- HANDOVER-END -->', { param($m) $wtHandoverSection })
             }
-            $monthDir = Join-Path $ArchiveDir (Get-Date -Format "yyyy-MM")
+            $archiveMonth = Get-Date -Format "yyyy-MM"
+            $monthDir = Join-Path $ArchiveDir $archiveMonth
             New-Item -ItemType Directory -Force -Path $monthDir | Out-Null
             [IO.File]::WriteAllText((Join-Path $monthDir $mainTaskFile.Name), $archivedRaw, (New-Object Text.UTF8Encoding($false)))
             Remove-Item -Path $mergedTaskFile -Force
+            $archiveRelPath = "archive/$archiveMonth/$($mainTaskFile.Name)"
         }
 
         if ($hasUserDocFragment) {
@@ -1928,7 +1941,7 @@ $($rows -join "`n")
             }
         }
 
-        Update-ProjectMap -Doc $doc
+        Update-ProjectMap -Doc $doc -ArchiveRelPath $archiveRelPath
         Update-SessionLog -Doc $doc
         $unlocked = Unlock-DependentTasks
 
