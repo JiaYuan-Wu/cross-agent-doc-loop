@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.17`（项目骨架），技能包版本：`v1.9.0`。
+当前版本：`v1.0.18`（项目骨架），技能包版本：`v1.9.0`。
 
 ## 已具备的能力
 
