@@ -2,7 +2,7 @@
 name: freezing-spec
 description: "开源调研结论（docs/03_RESEARCH.md 的 RC-xx）已冻结、需要把接口契约写入 docs/02_SPEC.md 时必须使用。在拆任务卡（writing-task-cards）之前跑完本技能；2 文件以内 fix/* 小 Bug 不使用。"
 stage: 3
-version: "1.1"
+version: "1.2"
 next: writing-task-cards
 ---
 
@@ -23,7 +23,7 @@ next: writing-task-cards
 
 1. **收齐输入**：读 `docs/01_INTENT.md` 四要素与 `docs/03_RESEARCH.md` 中被引用的 `RC-xx`；先查 `docs/PROJECT_MAP.md`，已有模块或依赖能复用的不重复引入。外部接口、字段与错误码以 `docs/references/INDEX.md` 登记的资料为准，缺失就先向用户索要并落盘，禁止猜测；契约中引用外部字段时写清资料文件名。
 2. **填「现有模块复用排查」**：逐项列出可复用模块路径与是否复用，禁止跳过排查直接造轮子。
-3. **填「依赖与许可清单」**：每条依赖写明 `RC` 编号、版本、License、引入方式、是否已获用户确认。调研细节留在 `03_RESEARCH.md`，这里只落结论，不复制对比表。
+3. **填「依赖与许可清单」**：每条依赖写明 `RC` 编号、版本、License、安装体积与传递依赖数、引入方式、是否已获用户确认。调研细节留在 `03_RESEARCH.md`，这里只落结论，不复制对比表；能由原生能力或标准库覆盖的，禁止新增依赖。
 4. **冻结三块契约**：
    - **数据模型**：字段名、类型、是否必填、取值约束与默认值。
    - **接口签名**：函数或 CLI 名、参数顺序与类型、返回值结构与空值行为、调用示例。

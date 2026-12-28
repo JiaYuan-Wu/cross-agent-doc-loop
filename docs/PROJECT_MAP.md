@@ -10,7 +10,7 @@
 | `README.md` | 仓库门面：项目定位、能力清单、3 步快速上手与已知限制 | 已建立 |
 | `AGENTS.md` / 多端入口指针 | 全局工程宪法与多 Agent 统一入口（国际+国内主流：`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`） | 已建立 |
 | `context/` | 跨 Agent 实时上下文（`CURRENT.md`、`DECISIONS.md`、`SESSION_LOG.md`、`ENV.md`） | 已建立 |
-| `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检与过期开发测试文件清理一体化引擎 | 已建立 |
+| `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检与过期开发测试文件清理一体化引擎；对修复任务校验复现命令与根因并写入项目地图，对文档/脚本超预算和单任务改动过大打印提醒 | 已建立 |
 | `.ai/skills/` | 流程技能库（按需加载层）：`INDEX.md` 索引 + 6 个 `SKILL.md`（`grillme`、`research-open-source`、`freezing-spec`、`writing-task-cards`、`verification-before-done`、`diagnosing-flow`），按 S1 到 S5 接力，S0 为横切诊断 | 已建立 |
 | `.ai/scripts/research-probe.ps1` | 调研证据采集器，一次拉全候选仓库的 Star、License、最近提交与归档状态，输出可粘贴的横排对比表 | 已建立 |
 | `.ai/hooks/pre-commit` | 防止向 `main` 直接提交业务代码与密钥文件 | 已建立 |
@@ -40,3 +40,5 @@
 - 用户可见改动的任务必须写自己的功能分片 `docs/user-docs/<slug>.md`（文件名仅小写字母、数字、连字符），并在任务卡 `TASK-CONFIG` 填写 `"user_doc": "docs/user-docs/<slug>.md"`；纯内部改动填 `"N/A"`。
 - 禁止手改两份共享文档中的 `AUTO-USER-DOCS-*` 标记区块；需要修改内容就改对应分片，再交由 `collect` 汇总。
 - 用户给出的 API 文档、字段说明、样例报文与外部链接统一存 `docs/references/` 并在 `INDEX.md` 登记，禁止只留在聊天记录；涉及外部接口时先查索引再读对应资料原文，缺资料设 `BLOCKED`，禁止猜接口。
+- 修 Bug 先按报错原文与栈顶行号查本文件定位文件，再在小范围搜索与复现；`fix/*` 任务必须在 `HANDOVER` 填写 `repro_cmd` 与 `root_cause`，归档后根因写入本文件摘要列与 `context/SESSION_LOG.md`。
+- 轻量化约定：依赖按「原生能力 > 标准库 > 小型专用库 > 重型框架」选择，新依赖写明安装体积与传递依赖；修 Bug 默认不新增依赖；体量 `[WARN]` 与 `[BUDGET]` 只提醒不阻断。

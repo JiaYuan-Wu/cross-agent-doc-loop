@@ -11,7 +11,7 @@
 1. **主分支只存文档与上下文**：`main` 分支仅允许提交 `docs/`、`context/`、`.ai/`、`AGENTS.md`、`README.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`.gitignore` 与 `.gitattributes`。写任何业务代码前，必须处于 `feat/Txx-*` 或 `fix/Txx-*` 隔离 Worktree 分支。
 2. **文件白名单绝对锁定**：子会话只允许修改任务卡 `whitelist` 列出的文件及该任务卡本身。**子会话严禁直接修改 `context/`**，以免多 Worktree 并发合并冲突；越界修改将被 `orchestrate.ps1 collect` 物理拦截。
 3. **禁止造假与敷衍**：严禁留 `TODO` 占位、严禁跳过测试（`.skip`）、严禁编造测试输出。合并脚本会亲自重跑 `verify_cmd` 校验。
-4. **安全与依赖红线**：严禁读写 `.env` 密钥文件；安装任何第三方依赖前，必须先在 `docs/02_SPEC.md` 调研并获用户明确确认。
+4. **安全与依赖红线**：严禁读写 `.env` 密钥文件；安装任何第三方依赖前，必须先在 `docs/02_SPEC.md` 调研并获用户明确确认；优先原生能力与标准库，新增依赖必须评估安装体积与传递依赖数，修 Bug 默认不新增依赖。
 5. **低值守自愈熔断**：子会话遇到测试或 Lint 报错必须自行修复；仅当**连续修复 3 次仍失败**或发现契约矛盾时，才设 `BLOCKED` 并在 `blockers` 写明卡点退出。
 6. **跨 Agent 上下文闭环**：主会话开工必读 `context/CURRENT.md`，收尾必更新 `context/CURRENT.md` 与 `context/SESSION_LOG.md`；架构决策与坑点沉淀至 `context/DECISIONS.md`。`context/CURRENT.md` 严格控制在 100 行以内。
 7. **非业务能力必须复用，禁止手搓**：工具类、协议、算法、集成、解析、调度、日志、鉴权等非业务核心能力，一律先调研社区成熟实现。判定标准只有一条：这段代码换一家公司是否需要重写，不需要重写就不许自研。调研结论未写入 `docs/03_RESEARCH.md`（含 2 到 3 个候选对比与取舍结论）前，禁止拆任务卡派发，`dispatch` 会物理拦截。
@@ -57,7 +57,7 @@
 - **判定原则**：只删「可再生成」或「已合并且已归档」的本地文件，任何 tracked 文件不进入回收范围；孤儿沙盒必须先核验 `.git` 可解析且无未提交改动，无法核验一律保留并提示；删除目录前先解除 Junction 并拒绝递归穿过联接或符号链接；`drop` 遇到未提交改动或未合并提交时，必须输入完整指令 `DROP <Txx>` 二次确认。
 
 #### 4. 新需求启动流
-- **规模分级（先定级再选流程，强制项不得越级省略）**：L / M 级（新模块、跨文件接口、数据结构或依赖变化）走满 S1 到 S5；S 级小功能（单文件或 2 到 3 个文件、不改接口与数据结构）用 `01_INTENT` 三问清单、调研可填 `"N/A"`，`02_SPEC` 写对应小节后拆卡；XS 级小 Bug（2 个文件以内）直接走下方 `fix/*` 极简任务卡。拿不准按高一级执行。
+- **规模分级（先定级再选流程，强制项不得越级省略）**：L / M 级（新模块、跨文件接口、数据结构或依赖变化）走满 S1 到 S5；S 级小功能（单文件或 2 到 3 个文件、不改接口与数据结构）用 `01_INTENT` 三问清单、调研可填 `"N/A"`，`02_SPEC` 写对应小节后拆卡；XS 级小 Bug（2 个文件以内）直接走下方 `fix/*` 极简任务卡，第 4 节必须写复现命令与期望/实际结果。拿不准按高一级执行。
 - **第 0 步 参考资料落盘（所有级别强制）**：用户给出的 API 文档、字段说明、样例数据与外部链接，先按核心红线 8 存入 `docs/references/` 并登记 `docs/references/INDEX.md`，再进入拷问、调研与契约；后续文档引用资料时写清文件名。
 - **按需查阅参考资料（贯穿各阶段）**：需求拷问、开源调研、契约冻结、任务实现与审查阶段凡涉及外部接口、字段、错误码或外部行为，先查 `docs/references/INDEX.md` 定位资料并读取对应文件，以资料原文为准，禁止只凭摘要或记忆转述；产物中引用外部信息时注明资料文件名。
 - **M / L 级需求**（四步串行，前一步未冻结禁止进入下一步）：
@@ -65,7 +65,7 @@
   2. **开源调研与取舍 (`docs/03_RESEARCH.md`)**：先把需求涉及的能力分成「业务核心自研 / 非业务通用必须复用 / 边界模糊薄适配」三类，非业务部分必须调研 2 到 3 个候选（含至少 1 个官方或事实标准），按 8 维打分并给出取舍结论与 Plan B，冻结为 `RC-xx`。先查 `docs/PROJECT_MAP.md` 已登记能力，能复用已有依赖的不许重复引入。执行标准见 [.ai/skills/research-open-source/SKILL.md](.ai/skills/research-open-source/SKILL.md)。
   3. **契约冻结 (`docs/02_SPEC.md`)**：基于 `01_INTENT` 与 `03_RESEARCH` 的结论冻结数据模型、函数签名、错误码与依赖清单，获用户确认后提交。执行标准见 [.ai/skills/freezing-spec/SKILL.md](.ai/skills/freezing-spec/SKILL.md)。
   4. **并发波次拆解 (`docs/tasks/Txx-*.md`)**：按 [.ai/skills/writing-task-cards/SKILL.md](.ai/skills/writing-task-cards/SKILL.md) 与 [docs/WORKFLOW_REF.md](docs/WORKFLOW_REF.md) 模板拆成 `whitelist` 零重叠任务卡（无依赖设 `READY`，有前置设 `WAITING` + `depends_on`，`research_id` 指向已冻结的 `RC-xx`），提交到 `main` 后执行 `dispatch`。
-- **2 文件以内小 Bug**：可跳过第 1、2、3 步，直接按极简任务卡（`branch: fix/Txx-slug`）走 `dispatch` → `collect` 门禁合回 `main`（严禁跳过门禁强行合并）。
+- **2 文件以内小 Bug**：可跳过第 1、2、3 步，直接按极简任务卡（`branch: fix/Txx-slug`）走 `dispatch` → `collect` 门禁合回 `main`（严禁跳过门禁强行合并）；任务卡第 4 节写清复现命令与期望/实际结果，交付回执必须填 `repro_cmd` 与 `root_cause`。
 
 ---
 
@@ -76,7 +76,7 @@
 2. **状态声明**：阅读 `docs/02_SPEC.md`、本任务卡，**只读参考** `context/DECISIONS.md`、`context/ENV.md` 与 `docs/references/INDEX.md` 中与本任务相关的资料（缺失时设 `BLOCKED`，禁止猜接口；实现与自测涉及外部字段时回到对应资料原文核对；严禁修改 `context/`）；将顶部 YAML `status` 与 `HANDOVER` JSON `"status"` 同步改为 `RUNNING`（重启时清空旧 `blockers`）。上下文压缩或重启后必须先重读上列文档与任务卡再继续。
 3. **测试驱动实现**：严格按 `whitelist` 与 `TC-01`~`TC-03` 编写代码与单测，循环运行 `verify_cmd` 至 100% 通过，并实测 MVE。
 4. **写入严格 JSON 交接回执**（YAML `status` 与 JSON `"status"` 必须一致，只走以下二选一）：
-   - **分支 A 正常完成**：双 `status` 设 `READY_FOR_MERGE`、`mve_passed: true`，如实填 `delivered_files`、`public_interface`、`mve_evidence`、`next_action`，`blockers` 留空 `""`，跨会话经验/坑点填进 `context_notes`；任务卡 `review_required: true` 时还必须完成两阶段审查并填写 `review_spec`、`review_quality`（均为 `PASS`）与 `review_notes`（非空）。先跑 `git status` 确认无副产物，只暂存白名单文件与本任务卡，执行 `git commit -m "feat(Txx): 完成实现与交接回执"`。
+   - **分支 A 正常完成**：双 `status` 设 `READY_FOR_MERGE`、`mve_passed: true`，如实填 `delivered_files`、`public_interface`、`mve_evidence`、`next_action`，`blockers` 留空 `""`，跨会话经验/坑点填进 `context_notes`；任务卡 `review_required: true` 时还必须完成两阶段审查并填写 `review_spec`、`review_quality`（均为 `PASS`）与 `review_notes`（非空）；修复任务（`fix/*`）还必须填写 `repro_cmd`（复现命令）与 `root_cause`（一句话根因），否则 `collect` 门禁 2.6 直接 `BLOCKED`。先跑 `git status` 确认无副产物，只暂存白名单文件与本任务卡，执行 `git commit -m "feat(Txx): 完成实现与交接回执"`。
    - **分支 B 遇阻退出**：双 `status` 设 `BLOCKED`、`mve_passed: false`（严禁改 true），在 `blockers` 写清卡点/退出码/已尝试修复，`next_action` 写建议动作，经验写入 `context_notes`，`delivered_files` 保持数组（无产出 `[]`），其余未产出字段留空 `""`。保存文件后**直接退出，严禁 `git commit`**。
 
 ---
@@ -132,14 +132,15 @@
 
 ---
 
-## 五、 编码行为底线（吸收自 andrej-karpathy-skills 的四条）
+## 五、 编码行为底线（吸收自 andrej-karpathy-skills 与定位提速实践）
 
-这四条约束的是「返工最多的四种起手方式」，与具体技术栈无关，所有会话无条件遵守。
+这五条约束的是「返工最多的起手方式」与定位效率，与具体技术栈无关，所有会话无条件遵守。
 
 1. **先想再写**：不擅自假设。存在多种合理解释时摆出来让用户选，不许默默挑一个。发现更简单的做法直接说，不要把简单需求做成复杂实现。看不懂就先停下来说清看不懂在哪。
 2. **简洁第一**：只写解决问题的最小实现。不写没被要求的功能，不给单次调用的代码造抽象层，不加没被要求的可配置项，不为不可能发生的场景写兜底。写完 200 行发现 50 行能搞定，就重写成 50 行。
 3. **手术式改动**：只动必须动的地方。不顺手「优化」旁边的代码、注释与格式，不重构没坏的东西，即使不认同现有风格也先保持一致。发现无关的死代码，指出来但不删。
 4. **目标驱动**：把任务翻译成可验证目标再动手。「加校验」等于「先写非法输入的测试再让它通过」，「修 Bug」等于「先写复现测试再让它通过」。多步任务先列「步骤 → 验证方式」清单。
+5. **报错可定位**：异常处理保留原始堆栈，报错信息写清所在文件与函数、关键输入、期望与实际，禁止吞异常只打印「失败」。修 Bug 先按 `diagnosing-flow` 第 0 步把范围缩到文件与函数，再稳定复现、修复并保留回归用例；`fix/*` 交付必须在 `HANDOVER` 写 `repro_cmd` 与 `root_cause`。
 
 判断是否生效：diff 里无关改动变少、代码第一次就偏简单、提问发生在动手之前。
 
@@ -156,7 +157,7 @@
 | S3 | `freezing-spec` | 调研结论已冻结，需要把接口契约写入 `docs/02_SPEC.md` |
 | S4 | `writing-task-cards` | 契约冻结后拆 `Txx` 任务卡 |
 | S5 | `verification-before-done` | 宣布完成前、执行 `collect` 前 |
-| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、发现跳步 |
+| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、发现跳步或实现层 bug 定位 |
 
 规则：触发条件命中必须完整读该技能全文；按 `stage` 顺序接力，前一步产物写入文档后才进下一步；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口，主会话每次收尾读取并转入索引缺口表后清空；新增技能必须写 `name`、`description`（触发条件）、`stage`、`version`、`next` 并登记索引。
 

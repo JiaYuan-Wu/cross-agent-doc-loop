@@ -183,3 +183,13 @@
   5. 文档与技能同步：`AGENTS.md` 垃圾回收段、`WORKFLOW_REF.md` 配置表与回收规则表、`README.md`、`docs/小白操作手册.md`、`docs/PROJECT_MAP.md` 更新；上游技能升 `v1.9.0`，模板决策追加 D-23。
 - **原因**：原 GC 只识别少数固定缓存目录与 `.ai/logs` 日志，测试报告、覆盖率、前端缓存、临时目录与 `*.tmp` 类文件不在回收范围，开发中仍会持续堆积；自动清理只在 `sync` 触发，`dispatch` 后与日常体检看不到垃圾状态；目录 `LastWriteTime` 在文件原位修改时不更新，且递归遍历联接有误删外部目录的风险。
 - **边界**：tracked 文件永不删除；`node_modules`、`.venv`、`venv` 等昂贵依赖不在回收名单；保留期仍默认 7 天，可在 `orchestrate.ps1` 顶部 `$GcRetentionDays` 调整；`doctor` 的 `[WARN]` 不改变 9 项 PASS/FAIL 计数；含联接/符号链接的目录会保留并提示人工确认；上游技能升 `v1.9.0`（对应项目 `v1.0.18`）。
+
+## D-25：定位提速与轻量化护栏（缩小范围顺序、修复根因留痕、体量预算提醒）
+- **结论**：
+  1. `diagnosing-flow` 升 1.5：实现层 bug 新增第 0 步「先缩小范围」，固定顺序为读报错原文与栈顶行号、查 `docs/PROJECT_MAP.md` 定位模块与最近改动、只在命中文件内搜索并读命中附近约 40 行、查最近提交与任务回执、稳定复现后再进入四阶段；新增反例「禁止一上来全仓通读」。
+  2. `HANDOVER` 新增 `repro_cmd`（复现命令）与 `root_cause`（一句话根因）字段；`collect` 新增门禁 2.6，`fix/*` 修复任务缺任一字段直接 `BLOCKED`；归档时根因自动写入 `docs/PROJECT_MAP.md` 摘要列，根因与复现命令写入 `context/SESSION_LOG.md`，供后续按关键词检索；`verification-before-done` 升 1.6 要求保留回归用例、失败输出保留首尾各 20 行，报错信息含文件函数、关键输入、期望与实际且不吞堆栈。
+  3. 轻量化：`research-open-source` 升 1.3 固化依赖选择顺序（原生能力 > 标准库 > 小型专用库 > 重型框架）并要求体积与传递依赖数据；`freezing-spec` 升 1.2 在 `02_SPEC.md` 依赖清单增「安装体积 / 传递依赖」列；`writing-task-cards` 升 1.5 增修复任务默认不新增依赖与轻量化边界。
+  4. 体量预算：`orchestrate.ps1` 顶部新增 `$BudgetAgentsLines`（200）、`$BudgetSkillLines`（150）、`$BudgetScriptLines`（2500）、`$BudgetDiffLines`（400）、`$BudgetDiffFiles`（8）；`doctor` 对 `AGENTS.md`、单个 `SKILL.md`、`orchestrate.ps1` 超预算打印 `[WARN]`，`collect` 对单任务改动超预算打印 `[BUDGET]`，均不参与 PASS/FAIL 且不阻断合并。
+  5. `AGENTS.md` 红线 4 补依赖体积与修 Bug 默认不新增依赖，编码底线增第 5 条「报错可定位」；`WORKFLOW_REF.md` 增轻量化约定、修复任务要求与预算配置表；`02_SPEC.md` 模板依赖清单增列；`INDEX` 升 1.8；新增文件 0 个、新增技能 0 个、模板文件数保持 41 个；上游技能升 `v1.10.0`（对应项目 `v1.0.19`）。
+- **原因**：定位慢通常源于一上来通读大量无关代码；修复根因不留痕会让同类问题反复从头排查；依赖与文档无上限增长会让轻量框架反过来变成负担。固定缩小范围顺序、把根因沉淀到可检索位置、用软预算提醒膨胀，成本低且不引入任何第三方依赖。
+- **边界**：体量 `[WARN]` 与 `[BUDGET]` 只提醒不阻断，阈值可在 `orchestrate.ps1` 顶部调整；`repro_cmd` 与 `root_cause` 非空拦截只针对 `fix/*`，普通任务可留空；根因是否实质正确、任务是否真的保持轻量无法用脚本判断，由主会话收尾复盘抽查；本次已在临时仓库实测缺根因拦截、补齐后合并归档与根因写入项目地图/会话日志、超预算 WARN 不改变 9 项 PASS，测试目录与沙盒已清理。

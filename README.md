@@ -15,12 +15,13 @@
 | :--- | :--- | :--- |
 | 项目宪法与多端入口 | `AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`.cursor/rules/` 等 | 同一套规则可被不同 AI 编码工具读取 |
 | 跨 Agent 热状态 | `context/CURRENT.md`、`context/DECISIONS.md`、`context/SESSION_LOG.md`、`context/ENV.md` | 上下文压缩或换会话后按固定顺序恢复事实 |
-| 流程技能接力 | `.ai/skills/INDEX.md` 与 6 个 `SKILL.md` | S1 需求拷问 → S2 开源调研 → S3 契约冻结 → S4 拆任务卡 → S5 完成前核验（含 TDD 最小循环与两阶段审查），S0 为故障诊断与系统化调试 |
+| 流程技能接力 | `.ai/skills/INDEX.md` 与 6 个 `SKILL.md` | S1 需求拷问 → S2 开源调研 → S3 契约冻结 → S4 拆任务卡 → S5 完成前核验（含 TDD 最小循环与两阶段审查），S0 为故障诊断与系统化调试；修 bug 先按报错与项目地图缩小到文件与函数，再复现与修复 |
 | 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 与 `help` 八个命令 |
 | 审查门禁与规模分级 | 任务卡 `review_required` 字段 | 跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`，`collect` 校验 `HANDOVER` 的 `review_spec`、`review_quality` 为 `PASS` 且 `review_notes` 非空；L/M、S、XS 三级分流，小改动走轻流程 |
+| 定位提速与轻量化 | `fix/*` 的 `repro_cmd`、`root_cause` 与体量预算 | 修复任务必须填写复现命令与一句话根因，`collect` 门禁 2.6 硬校验，根因归档写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md` 供检索；依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积与传递依赖；`doctor` 对 `AGENTS.md`、技能与脚本超预算打印 `[WARN]`，`collect` 对单任务改动超过 8 文件或约 400 行打印 `[BUDGET]`，均不阻断 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
-| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长提醒）、入口与参考索引及用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性；发现可回收残留时额外输出 `[WARN]` 与清理命令 |
+| 9 项环境体检 | `orchestrate.ps1 doctor` | 检查钩子、换行、脚本编码、忽略规则、上下文（含 `SESSION_LOG.md` 超长与文档/脚本超体量预算的 `[WARN]`）、入口与参考索引及用户文档汇总、调研区、技能库索引版本与 `next` 指向、`CURRENT.md` 与 `README.md` 版本号一致性；发现可回收残留时额外输出 `[WARN]` 与清理命令 |
 | 开发测试过期文件清理 | `orchestrate.ps1 gc` 与自动触发 | 回收超过 7 天的日志/备份、孤儿与废弃沙盒、已合并且已归档分支，以及被 `.gitignore` 忽略且超期的缓存/测试报告/临时目录（`dist`、`build`、`coverage`、`htmlcov`、`test-results`、`playwright-report`、`.cache`、`tmp`、`temp` 等）与临时文件（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage` 等）；`sync`、`dispatch` 与 `collect` 收尾自动执行，`gc` 可先预览后 `-Apply`，删除目录前拒绝穿过目录联接与符号链接 |
 | 外部参考资料落盘 | `docs/references/` 与 `docs/references/INDEX.md` | 用户给的 API 文档、字段说明、样例报文与外部链接统一存进 `docs/references/`，一份资料一个文件并在 `INDEX.md` 登记来源与日期；主会话先落盘再进入需求流程，各阶段按需查阅，子会话缺资料设 `BLOCKED`，禁止猜接口 |
 | 用户文档分片与自动汇总 | `docs/user-docs/` 与两份共享文档的自动标记区块 | 用户可见改动写任务专属分片，任务卡 `user_doc` 填分片路径；`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 并同提交落 `main`，共享文档不写进白名单，并行任务不再互相冲突 |
@@ -92,4 +93,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 - 用户文档分片需按固定格式编写（一级标题、`## README 摘要`、`## 小白操作手册` 三处齐全且非空），格式不合格时 `collect` 会拦截合并。
 - 参考资料落盘依赖会话遵守；`doctor` 只校验 `docs/references/INDEX.md` 存在且带「文件 | 来源」表头，不校验每份资料是否完整、准确或已全部登记。
 - 过期文件清理只处理被 `.gitignore` 忽略、未被 Git 跟踪且早于保留期（默认 7 天）的本地文件；`node_modules`、`.venv` 等昂贵依赖与受保护目录（`.workbuddy/`、`docs/`、`context/` 等）永不回收；保留期可在 `.ai/scripts/orchestrate.ps1` 顶部 `$GcRetentionDays` 调整。
+- 定位提速与轻量化中的体量提醒（`[WARN]` 与 `[BUDGET]`）只提示不阻断，阈值可在 `.ai/scripts/orchestrate.ps1` 顶部调整；根因内容是否准确无法由脚本判断，合并后由主会话收尾复盘抽查；`fix/*` 的 `repro_cmd` 与 `root_cause` 非空校验只针对修复任务。
 - 仓库未附加开源许可证文件，默认保留所有权利；如需再分发或商用，请先联系仓库作者。

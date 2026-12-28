@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.9.0**（对应项目基线 v1.0.18）。变更记录见文末。
+**当前版本：v1.10.0**（对应项目基线 v1.0.19）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -53,6 +53,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 | “T01 写崩了，重来” | 运行 `orchestrate.ps1 drop T01` 清理沙盒与分支后重新 `dispatch` |
 | “磁盘/临时文件占太多了 / 清一下垃圾” | 运行 `orchestrate.ps1 gc` 先看清单，确认后 `gc -Apply`；`sync`、`dispatch` 与 `collect` 收尾会自动回收 7 天前的日志、孤儿沙盒、缓存/测试报告与临时文件，`doctor` 发现可回收残留会打 `[WARN]` |
 | “报错了 / 卡住了 / 门禁不让过” | 先读 `.ai/skills/diagnosing-flow/SKILL.md` 的拦截对照表，定位根因再动手 |
+| “修 bug 定位太慢 / 这条报错从哪来” | 按 `diagnosing-flow` 第 0 步：读报错栈顶行号 → 查 `docs/PROJECT_MAP.md` 与根因关键词 → 只在命中文件搜索 → 查最近任务回执 → 写稳定复现测试；`fix/*` 交付填 `repro_cmd` 与 `root_cause` |
+| “程序太重 / 依赖太大 / 文档太长” | 依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积；`doctor` 看 `AGENTS.md`、技能与脚本超预算 `[WARN]`；`collect` 看单任务改动 `[BUDGET]` 提醒 |
 
 ## 日常开发运行规程（详见 [protocol-details.md](./references/protocol-details.md)）
 
@@ -74,7 +76,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 | S3 | `freezing-spec` | S2 出口达成 | `02_SPEC.md` 无「待填写」且数据模型、接口签名、错误码三节有可执行内容 |
 | S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡白名单零重叠且不含共享汇总文档、`user_doc` 规范且功能分片已写入白名单、`research_id` 可命中、依赖已归档、`verify_cmd` 可独立跑通 |
 | S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物 |
-| S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位根因并给出可执行修复命令 |
+| S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发、实现层 bug 定位 | 先按报错与项目地图缩到文件与函数，再定位根因并给出可执行修复命令 |
 
 规则：触发条件命中必须完整读该技能全文；按 `stage` 顺序接力，产物写进文档才进下一步；场景无技能可用时往 `.ai/logs/skill-gap.log` 记一行缺口，主会话每次收尾读取并转入 `INDEX.md` 缺口表后清空；新增技能必须写 `name`、`description`（触发条件）、`stage`、`version`、`next` 并登记 [INDEX.md](.ai/skills/INDEX.md)。
 
@@ -92,6 +94,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.10.0 | 2026-12-28 | 定位提速与轻量化护栏：`diagnosing-flow` 升 1.5 增实现层第 0 步缩小范围顺序；`verification-before-done` 升 1.6 增复现用例留存、可定位报错与 `repro_cmd`/`root_cause` 字段；`writing-task-cards` 升 1.5 增 XS 修复要求与轻量化边界；`research-open-source` 升 1.3 固化依赖选择顺序；`freezing-spec` 升 1.2 依赖清单增体积与传递依赖列；`collect` 增门禁 2.6 强制 `fix/*` 填复现命令与根因，归档时根因写入 `PROJECT_MAP.md` 与 `SESSION_LOG.md`；`doctor` 与 `collect` 增体量预算 `[WARN]`/`[BUDGET]` 提醒（不阻断）；`AGENTS.md`、`WORKFLOW_REF.md`、`02_SPEC.md` 模板与 `protocol-details.md` 同步 |
 | 1.9.0 | 2026-12-28 | 开发测试过期文件清理增强：`$GcCacheNames` 扩到 31 项（新增测试报告、覆盖率、前端缓存与 `tmp`/`temp` 等临时目录），新增 `$GcFilePatterns` 15 个临时文件通配符（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage` 等）与 `$GcProtectedRelPaths` 受保护路径（`.workbuddy`、`docs`、`context` 等）；`dispatch` 末尾新增自动回收，`doctor` 发现可回收残留时输出 `[WARN]` 与 `gc -Apply` 命令（仍为 9 项）；目录残留按内部最新修改时间判定过期，删除前检查目录联接与符号链接；模板 `.gitignore` 与 `init-project.ps1` 增量补齐常见开发测试临时产物忽略规则；`AGENTS.md`、`WORKFLOW_REF.md`、`README.md`、`docs/小白操作手册.md` 同步 |
 | 1.8.0 | 2026-12-26 | 外部参考资料落盘：新增模板 `docs/references/INDEX.md`（存放规则与资料索引表），`init-project.ps1` 必检产物增加该文件（模板共 41 个文件）；`AGENTS.md` 新增红线 8「参考资料必须落盘」并在主会话启动流加第 0 步、角色 A 唤醒与角色 B 状态声明补读 `docs/references/INDEX.md`；`doctor` 第 6 项纳入 `docs/references/INDEX.md` 并校验「文件 \| 来源」索引表头；`grillme` 升 1.2、`freezing-spec` 升 1.1（缺资料禁止猜第三方接口）、`INDEX` 升 1.7；`WORKFLOW_REF.md` 新增第四节、`01_INTENT.md`/`02_SPEC.md` 模板与 `protocol-details.md` 同步 |
 | 1.7.0 | 2026-12-26 | 审查闭环与流程分级：任务卡新增可选布尔字段 `review_required`，`dispatch` 校验类型并在口令中提示，`collect` 新增门禁 2.5 校验 `HANDOVER` 的 `review_spec`/`review_quality` 为 `PASS` 且 `review_notes` 非空；`verification-before-done` 升 1.5（TDD 最小循环 + 两阶段审查）、`diagnosing-flow` 升 1.4（实现层四阶段与三次上限）、`writing-task-cards` 升 1.4（`review_required` 判断标准），`INDEX` 升 1.6；`AGENTS.md` 与 `WORKFLOW_REF.md` 增 L/M、S、XS 规模分级，模板决策追加 D-21 |

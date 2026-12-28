@@ -2,7 +2,7 @@
 name: writing-task-cards
 description: "契约冻结（docs/02_SPEC.md）完成、需要把需求拆成可并行执行的 Txx 任务卡时必须使用。拆卡粒度、白名单划分、依赖声明全部按本技能执行。"
 stage: 4
-version: "1.4"
+version: "1.5"
 next: verification-before-done
 ---
 
@@ -19,6 +19,10 @@ next: verification-before-done
 3. **禁止过细**：把「写一个函数」当成一个任务，会导致 `verify_cmd` 无法独立运行，也会让交接回执失去意义。
 
 单张任务卡的合理体量：单一职责，产出 1 到 3 个文件，`verify_cmd` 可在 60 秒内跑完。
+
+**轻量化边界**：优先复用项目已有依赖与标准库；修 Bug 任务不新增第三方依赖；确需新增时必须按 S2 调研评估安装体积与传递依赖并获用户确认。单任务超过 8 个文件或约 400 行改动时，优先拆卡；确实无法拆分时在任务卡第 1 节说明原因，`collect` 会打印 `[BUDGET]` 提醒。
+
+**XS 级 `fix/*` 任务卡**：除 `whitelist`、`verify_cmd`、`user_doc` 等必填配置外，第 4 节 MVE 必须写清「复现命令、期望结果、实际结果」；交付时 `HANDOVER` 必须填写 `repro_cmd` 与 `root_cause`，否则 `collect` 门禁 2.6 直接 `BLOCKED`。模板同标准任务卡，`branch` 用 `fix/Txx-slug`，`research_id` 留空。
 
 ## 二、步骤粒度
 
@@ -81,3 +85,5 @@ next: verification-before-done
 3. 禁止把 `verify_cmd` 写成 `echo ok` 之类的假校验。
 4. 禁止在同一波次安排白名单重叠的任务。
 5. 禁止把 `README.md` 或 `docs/小白操作手册.md` 写入 `whitelist`，也禁止手改共享文档中的自动汇总标记区块。
+6. 禁止 `fix/*` 任务卡省略复现要求：第 4 节必须写复现命令与期望/实际，`HANDOVER` 必须填 `repro_cmd` 与 `root_cause`。
+7. 禁止修 Bug 任务夹带新依赖、无关重构或白名单外顺手优化。

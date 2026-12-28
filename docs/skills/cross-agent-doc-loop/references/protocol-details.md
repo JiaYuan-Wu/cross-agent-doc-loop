@@ -35,7 +35,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   2. `.ai/hooks/pre-commit` 存在且无 CR (`0x0D`) 字节（纯 LF）
   3. `.ai/scripts/*.ps1` 具备 UTF-8 BOM 且 PowerShell AST 0 语法错误
   4. `docs/STATE.md` 已被 `.gitignore` 忽略且未被 Git 跟踪
-  5. `context/CURRENT.md` 存在且行数 `≤ 100`；`context/SESSION_LOG.md` 超过 300 行时输出 `[WARN]` 建议归档（不影响 PASS 判定）
+  5. `context/CURRENT.md` 存在且行数 `≤ 100`；`context/SESSION_LOG.md` 超过 300 行、`AGENTS.md` 超过 200 行、单个 `SKILL.md` 超过 150 行或 `orchestrate.ps1` 超过 2500 行时输出 `[WARN]` 建议精简（不影响 PASS 判定）
   6. 多端入口指针与核心 `context/` / `docs/WORKFLOW_REF.md` / `docs/03_RESEARCH.md` / `docs/references/INDEX.md` / `.ai/skills/INDEX.md` / `research-probe.ps1` 齐全，且 `README.md`、`docs/小白操作手册.md` 存在并含 `AUTO-USER-DOCS-*` 自动汇总标记，现存 `docs/user-docs/*.md` 分片格式合法，`docs/references/INDEX.md` 含「文件 | 来源」索引表头
   7. `docs/03_RESEARCH.md` 至少有一节 `RC-xx` 课题，且含「**选用：**」结论
   8. 技能库自洽：`INDEX.md` 登记 6 个技能，每个 `SKILL.md` 有 `name` / `description` / `stage` / `version` / `next`；技能必须登记在 `INDEX.md` 技能清单表且登记版本与 `SKILL.md` 的 `version` 一致；`next` 指向的技能必须存在
@@ -51,10 +51,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **`collect <Txx>` 六道硬门禁**：
   1. **门禁 0**：主仓库必须在 `main` 且 `git status --porcelain` 为空。
   2. **门禁 1**：沙盒 Worktree 必须无未提交改动。
-  3. **门禁 2 与门禁 2.5**：`HANDOVER` JSON 合法、`status == READY_FOR_MERGE`、`mve_passed == true`、`branch` 非空；`TASK-CONFIG.review_required == true` 时 `review_spec == PASS`、`review_quality == PASS` 且 `review_notes` 非空，否则拒绝合并。
+  3. **门禁 2、门禁 2.5 与门禁 2.6**：`HANDOVER` JSON 合法、`status == READY_FOR_MERGE`、`mve_passed == true`、`branch` 非空；`TASK-CONFIG.review_required == true` 时 `review_spec == PASS`、`review_quality == PASS` 且 `review_notes` 非空，否则拒绝合并；`fix/*` 修复任务必须填写 `repro_cmd`（复现命令）与 `root_cause`（一句话根因），缺一项即 `BLOCKED`。
   4. **门禁 3（`[1/6]`）**：校验沙盒当前分支与任务卡一致，物理核对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 全在 `TASK-CONFIG.whitelist` 内（配置取自 `main` 冻结卡，防篡改）；白名单含 `README.md` 或 `docs/小白操作手册.md` 直接拒绝合并；`user_doc` 非 `"N/A"` 时合并前校验分片路径规范、已入白名单、沙盒分片含一级标题与 `## README 摘要`、`## 小白操作手册` 两节且非空、现存分片均可解析、两份共享文档含自动汇总标记。
-  5. **门禁 4（`[2/6]`）**：脚本在沙盒内亲自重跑 `verify_cmd`，退出码非 0 立即拦截。
-  6. **Squash + 冒烟 + 自动汇总 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **扫描 `docs/user-docs/*.md` 重写 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块** → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md` → 追加 `context/SESSION_LOG.md` → 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → 卸 Junction 删沙盒删分支 → 重跑 `sync -NoAutoMerge`。
+  5. **门禁 4（`[2/6]`）**：脚本在沙盒内亲自重跑 `verify_cmd`，退出码非 0 立即拦截。通过后统计 `git diff --numstat main...<branch>`，改动超过 8 个文件或约 400 行时打印 `[BUDGET]` 提醒（不阻断，由主会话复核范围与依赖）。
+  6. **Squash + 冒烟 + 自动汇总 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **扫描 `docs/user-docs/*.md` 重写 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块** → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md`（`root_cause` 写入摘要列）→ 追加 `context/SESSION_LOG.md`（含复现命令与根因）→ 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → 卸 Junction 删沙盒删分支 → 重跑 `sync -NoAutoMerge`。
 
 - **主会话第一步落盘参考资料**：用户给出 API 文档、字段说明、样例报文或外部链接时，先存入 `docs/references/` 并在 `docs/references/INDEX.md` 登记（文件、来源、日期、用途或关联任务），再进入拷问、调研与契约冻结；`AGENTS.md` 红线 8。
 - **自动合并与版本号单一来源**：`sync` 巡检发现 `READY_FOR_MERGE` 且主仓库在 `main` 并干净时，自动逐个 `collect`；`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge` 阻断递归。版本号只认 `main` 主干最高 `vX.Y.Z`，每次落 `main` 的提交都必须把 patch 加一打新 tag，会话严禁自行指定版本；`collect` 在同提交内同步写 `CURRENT.md`、同步改写 `README.md` 的「当前版本：`vX.Y.Z`」行并打 tag，主会话直接提交后运行 `orchestrate.ps1 tag` 自动补写并打 tag；`doctor` 第 9 项校验 `CURRENT.md`、`README.md` 与主干最高 tag 一致。

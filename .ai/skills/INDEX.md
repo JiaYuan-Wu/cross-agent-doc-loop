@@ -17,9 +17,9 @@ S1 grillme → S2 research-open-source → S3 freezing-spec → S4 writing-task-
 | S1 | `grillme` | 用户提出 M / L 级需求 | `01_INTENT.md` 四要素全部有明确答案且用户确认，无「待定」残留 |
 | S2 | `research-open-source` | S1 出口达成 | `03_RESEARCH.md` 中每个课题含 2 到 3 个候选对比、可选版本号、取舍结论与 Plan B |
 | S3 | `freezing-spec` | S2 出口达成，调研结论已冻结 | `02_SPEC.md` 无「待填写」残留，数据模型、接口签名、错误码三节均有可执行内容且获用户确认 |
-| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡 `whitelist` 零重叠且不含共享汇总文档、`user_doc` 规范且分片写入 `whitelist`、`research_id` 可命中、`depends_on` 已满足、`verify_cmd` 可独立跑通、`review_required` 按改动面判定 |
-| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物、`review_required: true` 时 `review_spec`/`review_quality` 为 `PASS` 且 `review_notes` 非空 |
-| S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位到具体根因并给出可执行修复命令 |
+| S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 任务卡 `whitelist` 零重叠且不含共享汇总文档、`user_doc` 规范且分片写入 `whitelist`、`research_id` 可命中、`depends_on` 已满足、`verify_cmd` 可独立跑通、`review_required` 按改动面判定、`fix/*` 写清复现命令与期望/实际 |
+| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物、`review_required: true` 时 `review_spec`/`review_quality` 为 `PASS` 且 `review_notes` 非空、`fix/*` 的 `repro_cmd` 与 `root_cause` 非空 |
+| S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发、实现层 bug | 先按报错与项目地图缩小到文件与函数，已定位根因并给出可执行修复命令；`fix/*` 补齐复现命令与根因 |
 
 交接契约：每个技能结束时，必须把下一阶段要用的产物写进对应文档，禁止只在聊天里口头交代。下游技能只读文档，不读聊天记录。
 
@@ -28,11 +28,11 @@ S1 grillme → S2 research-open-source → S3 freezing-spec → S4 writing-task-
 | 阶段 | 技能 | 触发条件（何时必须读） | 版本 | 路径 |
 | :---: | :--- | :--- | :---: | :--- |
 | S1 | `grillme` | M / L 级需求启动，需要把模糊想法拷问到可执行 | 1.2 | [grillme/SKILL.md](grillme/SKILL.md) |
-| S2 | `research-open-source` | 用户提出新业务需求，或需要引入任何非业务核心能力 | 1.2 | [research-open-source/SKILL.md](research-open-source/SKILL.md) |
-| S3 | `freezing-spec` | 调研结论已冻结，需要把接口契约写入 `docs/02_SPEC.md` | 1.1 | [freezing-spec/SKILL.md](freezing-spec/SKILL.md) |
-| S4 | `writing-task-cards` | 契约冻结后，需要把需求拆成可并行的 `Txx` 任务卡 | 1.4 | [writing-task-cards/SKILL.md](writing-task-cards/SKILL.md) |
-| S5 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.5 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
-| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发 | 1.4 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
+| S2 | `research-open-source` | 用户提出新业务需求，或需要引入任何非业务核心能力 | 1.3 | [research-open-source/SKILL.md](research-open-source/SKILL.md) |
+| S3 | `freezing-spec` | 调研结论已冻结，需要把接口契约写入 `docs/02_SPEC.md` | 1.2 | [freezing-spec/SKILL.md](freezing-spec/SKILL.md) |
+| S4 | `writing-task-cards` | 契约冻结后，需要把需求拆成可并行的 `Txx` 任务卡 | 1.5 | [writing-task-cards/SKILL.md](writing-task-cards/SKILL.md) |
+| S5 | `verification-before-done` | 子会话宣布完成前，或主会话执行 `collect` 前 | 1.6 | [verification-before-done/SKILL.md](verification-before-done/SKILL.md) |
+| S0 | `diagnosing-flow` | 门禁报 `BLOCKED`、任务 `STALLED`、`collect` 被拦、技能没被触发、实现层 bug 定位 | 1.5 | [diagnosing-flow/SKILL.md](diagnosing-flow/SKILL.md) |
 
 ## 三、加载规则
 
@@ -69,6 +69,7 @@ next: <完成后应读的下一个技能名，末端写 diagnosing-flow>
 
 | 版本 | 日期 | 变更内容 |
 | :---: | :--- | :--- |
+| 1.8 | 2026-12-28 | 定位提速与轻量化护栏：`diagnosing-flow` 升 1.5 增实现层第 0 步缩小范围固定顺序与 `fix/*` 复现/根因要求；`verification-before-done` 升 1.6 增复现用例留存、错误信息可定位与 `repro_cmd`/`root_cause` 字段；`writing-task-cards` 升 1.5 增 XS `fix/*` 复现要求与任务轻量化边界；`research-open-source` 升 1.3 固化依赖选择顺序与体积要求；`freezing-spec` 升 1.2 依赖清单增安装体积与传递依赖列；`collect` 门禁 2.6 强制 `fix/*` 填复现命令与根因，`doctor` 与 `collect` 增体量提醒 |
 | 1.7 | 2026-12-26 | 新增外部参考资料落盘约定：`grillme` 升 1.2（收到资料先存 `docs/references/` 并登记索引再拷问）、`freezing-spec` 升 1.1（外部字段以落盘资料为准，禁项补「禁止凭空编写第三方接口」）；`docs/references/INDEX.md` 模板、`AGENTS.md` 红线 8 与 `WORKFLOW_REF.md` 第四节同步 |
 | 1.6 | 2026-12-26 | 审查闭环与流程分级：`writing-task-cards` 升 1.4 增可选字段 `review_required`（跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`）；`verification-before-done` 升 1.5 增第 0 步 TDD 最小循环、第 4 步两阶段审查（规格符合度 + 代码质量）与 HANDOVER 的 `review_spec`/`review_quality`/`review_notes` 字段；`diagnosing-flow` 升 1.4 增实现层 bug 系统化四阶段与连续失败 3 次上限；`collect` 增门禁 2.5 校验审查结论，`dispatch` 校验 `review_required` 为布尔值 |
 | 1.4 | 2026-12-15 | 新增 `freezing-spec`（S3）填补契约冻结阶段空白，阶段顺延：`writing-task-cards` 升 1.2 改 S4，`verification-before-done` 升 1.3 改 S5，`research-open-source` 升 1.2 指向新技能，`diagnosing-flow` 升 1.2 补配置/依赖/契约门禁对照 |

@@ -71,6 +71,8 @@ branch: feat/T01-slug
   "blockers": "",
   "next_action": "",
   "context_notes": "",
+  "repro_cmd": "",
+  "root_cause": "",
   "review_spec": "",
   "review_quality": "",
   "review_notes": ""
@@ -78,6 +80,8 @@ branch: feat/T01-slug
 ```
 <!-- HANDOVER-END -->
 ````
+
+`repro_cmd` 与 `root_cause` 是修复任务必填字段：`fix/*` 任务必须填写「最短稳定复现命令或测试命令」与「一句话根因」，`collect` 门禁 2.6 校验非空，归档时根因自动写入 `docs/PROJECT_MAP.md` 摘要列与 `context/SESSION_LOG.md`，便于后续按关键词检索；普通 `feat/*` 任务可留空。
 
 ### 用户文档分片模板（`docs/user-docs/<slug>.md`）
 
@@ -128,10 +132,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 命令 | 可直接运行的完整命令 | 作用 | 前置条件 |
 | --- | --- | --- | --- |
 | `help` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 help` | 打印全部命令的简明用法 | 无 |
-| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 9 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`（含 `SESSION_LOG.md` 超 300 行软提醒）、入口与用户文档汇总、`03_RESEARCH.md` 冻结区、技能库索引与元数据（`SKILL.md` 版本须与 `INDEX.md` 登记一致、`next` 目标须存在）、`CURRENT.md` 与 `README.md` 版本号同主干最高 tag 一致；尚无 tag 时跳过第 9 项） | 无 |
+| `doctor` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 doctor` | 只读体检 9 项工程环境健康度（钩子路径、LF、BOM、`STATE.md` 忽略、`CURRENT.md`（含 `SESSION_LOG.md` 超 300 行与文档/脚本体量超预算的 `[WARN]`）、入口与用户文档汇总、`03_RESEARCH.md` 冻结区、技能库索引与元数据（`SKILL.md` 版本须与 `INDEX.md` 登记一致、`next` 目标须存在）、`CURRENT.md` 与 `README.md` 版本号同主干最高 tag 一致；尚无 tag 时跳过第 9 项） | 无 |
 | `dispatch` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch` | 扫描 `docs/tasks/` 中 `status: READY` 的任务，依次过任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、禁止包含共享汇总文档、`verify_cmd` 非空、`user_doc` 必填且路径规范并写入白名单、`review_required` 若出现须为布尔值、`depends_on` 已归档）、契约门禁与调研门禁，再按白名单重叠与 `depends_on` 自动分波，同波并行建沙盒并打印会话名与一键口令（`review_required: true` 时在口令中提示审查要求） | 主仓库在 `main`，`docs/` 无未提交改动，非 `fix/*` 任务要求 `docs/02_SPEC.md` 已冻结 |
 | `sync` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 sync` | 穿透各沙盒读取实时状态、统计提交数、检测日志停滞，局部刷新 `docs/STATE.md` 的 `AUTO-BOARD`；发现 `READY_FOR_MERGE` 任务时在主仓库干净的前提下自动 `collect`（可用 `-NoAutoMerge` 关闭） | 无 |
-| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁 -> Squash 合并 -> 冒烟 -> 预检并自动汇总用户文档分片到 `README.md` 与 `docs/小白操作手册.md` -> 归档任务卡 -> 追加 `PROJECT_MAP.md` 与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
+| `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁（含修复任务门禁 2.6：`fix/*` 的 `HANDOVER` 必须填 `repro_cmd` 与 `root_cause`） -> 改动面超预算时打印 `[BUDGET]` 提醒 -> Squash 合并 -> 冒烟 -> 预检并自动汇总用户文档分片到 `README.md` 与 `docs/小白操作手册.md` -> 归档任务卡 -> 追加 `PROJECT_MAP.md`（含根因）与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
 | `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 先盘点未提交改动与未合并到 main 的提交：有风险时列出文件清单与提交列表，要求输入完整指令 `DROP T01` 才继续；无风险时输入 `y`。确认后解除 Junction 映射并销毁指定任务沙盒与临时分支（同时覆盖 `feat/*` 与 `fix/*`），完成后自动 `sync` | 无风险输入 `y`；存在未提交改动或未合并提交时必须输入 `DROP <Txx>` |
 | `tag` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 tag` | 主会话直接提交到 `main` 后收尾：当前提交未带版本 tag 时，按主干最高 `vX.Y.Z` 取 patch 加一；若 `CURRENT.md` 版本行尚未改成新版本，自动补写并同步 `README.md` 的「当前版本」行（`CURRENT.md` 已手动预写时也会单独核对并同步 `README.md`），生成一条 `chore(release)` 收尾提交，再打新 tag | 主仓库在 `main` 且干净；当前提交已带 tag 则跳过 |
 | `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存）；孤儿沙盒须先核验 `.git` 可解析且无未提交改动才能回收，无法核验或有改动的一律保留；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
@@ -142,7 +146,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 1. **主仓库状态核验**（门禁 0）：必须在 `main` 分支且 `git status --porcelain` 为空。
 2. **沙盒漏提交检查**（门禁 1）：沙盒有未提交改动则拒绝合并。
-3. **交接回执完整性**（门禁 2 与门禁 2.5）：`HANDOVER` JSON 缺失、`status` 不为 `READY_FOR_MERGE` 或 `mve_passed` 不为 `true` 则拒绝合并，且要求 `branch` 非空；任务卡 `TASK-CONFIG.review_required` 为 `true` 时，`review_spec` 与 `review_quality` 不为 `PASS` 或 `review_notes` 为空同样拒绝合并。
+3. **交接回执完整性**（门禁 2、门禁 2.5 与门禁 2.6）：`HANDOVER` JSON 缺失、`status` 不为 `READY_FOR_MERGE` 或 `mve_passed` 不为 `true` 则拒绝合并，且要求 `branch` 非空；任务卡 `TASK-CONFIG.review_required` 为 `true` 时，`review_spec` 与 `review_quality` 不为 `PASS` 或 `review_notes` 为空同样拒绝合并；`fix/*` 修复任务的 `repro_cmd` 或 `root_cause` 为空也拒绝合并。
 4. **文件白名单物理核查**（门禁 3，`[1/6]`）：校对沙盒当前分支与任务卡一致，比对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截；任务卡 `whitelist` 含 `README.md` 或 `docs/小白操作手册.md` 时直接拒绝合并。
 5. **验收命令实测**（门禁 4，`[2/6]`）：在沙盒内亲自重跑 `verify_cmd`，退出码非 0 则拦截。
 6. **主干集成冒烟与防篡改归档**（`[3/6]`~`[6/6]`）：Squash 合并后、Commit 前在 `main` 跑 `$SmokeTestCmd`；归档任务卡保留 `main` 冻结的规则/白名单区，仅拼入沙盒 `HANDOVER` 回执，防止归档文档被篡改。合并前先确认 `context/CURRENT.md` 存在可更新的版本行；提交时同提交把版本号写成下一个 tag，提交成功后打该 tag；tag 失败直接报错退出并提示修复命令，不打印 `[DONE]`、不清理沙盒。
@@ -171,6 +175,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `$GcFilePatterns` | `*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.swp`、`*.tsbuildinfo`、`.coverage`、`.DS_Store` 等 15 项 | 允许回收的临时/测试文件通配符，仅当已被 `.gitignore` 忽略且未被跟踪时才生效 |
 | `$GcProtectedRelPaths` | `.git`、`.workbuddy`、`docs`、`context`、`.ai\scripts`、`.ai\skills`、`.ai\hooks` | 受保护路径前缀，即使被忽略也绝不进入回收清单 |
 | `$GcBranchPrefixes` | `feat`、`fix` | 允许按「已合并且任务卡已归档」回收的分支前缀 |
+| `$BudgetAgentsLines` | `200` | `AGENTS.md` 行数提醒线，超过时 `doctor` 打印 `[WARN]`，不阻断 |
+| `$BudgetSkillLines` | `150` | 单个 `SKILL.md` 行数提醒线，超过时 `doctor` 打印 `[WARN]` |
+| `$BudgetScriptLines` | `2500` | `orchestrate.ps1` 行数提醒线，超过时 `doctor` 提示精简或按命令拆分 |
+| `$BudgetDiffLines` | `400` | 单任务改动行数提醒线，超过时 `collect` 打印 `[BUDGET]`，不阻断 |
+| `$BudgetDiffFiles` | `8` | 单任务改动文件数提醒线，超过时 `collect` 打印 `[BUDGET]`，不阻断 |
 
 ### 5. 垃圾回收规则（`gc`、`sync`、`dispatch` 自动执行）
 
@@ -200,7 +209,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 分级拿不准时按高一级执行；`review_required` 由 S4 按改动面判断，跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`。
 
-2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务的 `research_id` 可留空，调研门禁与契约门禁自动豁免；任务卡自身的 `whitelist`、`verify_cmd`、`user_doc`（填 `"N/A"` 或功能分片路径）等配置门禁仍然必须满足。
+2 文件以内小 Bug 可跳过 `01_INTENT.md`、`03_RESEARCH.md` 与 `02_SPEC.md` 的拷问与调研流程，但**禁止绕过 `pre-commit` 钩子强行向 `main` 提交业务代码**：仍需建一张极简 `Txx` 任务卡（`branch: fix/Txx-slug`）走 `dispatch` → 修复并跑通 `verify_cmd` → `collect` 白名单与测试门禁合回 `main`。此类任务的 `research_id` 可留空，调研门禁与契约门禁自动豁免；任务卡自身的 `whitelist`、`verify_cmd`、`user_doc`（填 `"N/A"` 或功能分片路径）等配置门禁仍然必须满足。任务卡第 4 节必须写清复现命令与期望/实际结果，`HANDOVER` 必须填写 `repro_cmd` 与 `root_cause`，缺失会被门禁 2.6 拦截；修复过程按 `diagnosing-flow` 第 0 步先缩小范围到文件与函数，修复后保留回归用例。
+
+**轻量化约定**：依赖选择顺序固定为原生能力 > 标准库 > 小型专用库 > 重型框架，新增依赖必须在 `03_RESEARCH.md` 与 `02_SPEC.md` 写明安装体积与传递依赖数；修 Bug 默认不新增依赖。文档与脚本超过预算只在 `doctor` 打印 `[WARN]`，单任务改动超过预算只在 `collect` 打印 `[BUDGET]`，两者都不阻断正常流程。
 
 ### 7. 健壮性约定
 - 归档区历史同号任务会被本轮 `docs/tasks/` 中仍活跃的同号任务剔除，防止跨迭代复用 `T01` 时提前解锁下游。
@@ -212,6 +223,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **版本 tag（每次改动必递增）**：`collect` 在合并提交内同步写入 `context/CURRENT.md` 新版本号（并同步 `README.md` 的「当前版本」行）后打同号 tag，主会话直接提交到 `main` 后运行 `orchestrate.ps1 tag` 自动补写并打 tag。版本号只认 `main` 一处，会话不自定版本，不同内容禁止复用同一版本号，tag 失败禁止宣布完成。
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
 - **垃圾回收**：`sync` 与 `dispatch` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），`collect` 收尾重跑 `sync` 时同样清理，主仓库不在 `main` 时整体跳过；`doctor` 发现可回收残留会输出 `[WARN]` 与 `gc -Apply` 命令；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
+- **定位与轻量化闭环**：`fix/*` 归档时 `root_cause` 与 `repro_cmd` 自动写入 `PROJECT_MAP.md` 摘要与 `SESSION_LOG.md`；`doctor` 对 `AGENTS.md`、单个 `SKILL.md` 与 `orchestrate.ps1` 超预算输出 `[WARN]`，`collect` 对单任务改动超预算输出 `[BUDGET]`，均不影响 9 项 PASS/FAIL 计数。
 
 ---
 

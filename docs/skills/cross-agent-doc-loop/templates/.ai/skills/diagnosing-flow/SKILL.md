@@ -2,7 +2,7 @@
 name: diagnosing-flow
 description: "出现 BLOCKED 或 ERROR 拦截、任务长时间 STALLED、collect 合并被拒、pre-commit 钩子拦截、或发现会话没读技能就直接开写时必须使用。用于按固定顺序定位根因，禁止凭猜测修复。"
 stage: 0
-version: "1.4"
+version: "1.5"
 next: verification-before-done
 ---
 
@@ -31,14 +31,27 @@ next: verification-before-done
 
 前一步没有结论，不许进下一步。跳步会让结论建立在猜测上。
 
-## 二点五、实现层 bug 的系统化四阶段（适用于「不适用」第 1 类）
+## 二点五、实现层 bug 的定位与系统化四阶段（适用于「不适用」第 1 类）
 
-遇到代码逻辑错误或功能不通时，按以下四阶段定位，禁止直接试错改代码：
+遇到代码逻辑错误或功能不通时，先缩小范围，再按四阶段定位，禁止直接试错改代码。
 
-1. **复现**：写出最短可重复触发步骤或一个稳定失败的测试，确认每次都能失败。
+**第 0 步：先缩小范围（禁止一上来通读全仓或大面积搜索）**
+1. **读报错原文**：锁定第一条错误与栈顶 `文件:行号`；没有堆栈先让程序把原始异常打出来。
+2. **查项目地图**：打开 `docs/PROJECT_MAP.md`，按模块名、文件路径、任务号、接口或根因关键词找到所属模块与相关任务，确认入口文件与最近改动。
+3. **只在命中文件内搜索**：在命中文件内按报错关键词或函数名搜索，读命中位置前后约 40 行；需要跨文件时沿调用链一次只追一层。
+4. **查最近改动**：看该文件最近一次提交与对应 `docs/archive/` 任务回执，判断是本次引入还是历史遗留。
+5. **稳定触发后再进四阶段**：能用一条命令或最小输入稳定复现后，再进入下方第 1 阶段。
+
+搜索无命中时记录用过的关键词，再扩大一层调用链或按文件类型全仓搜索；禁止无目标地逐个通读文件。
+
+**四阶段（每阶段有可核对产物）：**
+
+1. **复现**：写出最短可重复触发命令或一个稳定失败的测试，确认每次都能失败；把复现命令记录到 `HANDOVER.repro_cmd`。
 2. **假设**：用一句话写出根因假设，并指明是哪条观察支持它。
 3. **单变量验证**：一次只改一个变量做实验，记录预期结果与实际结果；实验不成立就记下被证伪的结论，回到第 2 阶段。
-4. **收敛**：确认根因后先补一条回归测试，再做最小修复，最后重跑 `verify_cmd` 与 MVE。
+4. **收敛**：确认根因后把一句话根因写入 `HANDOVER.root_cause`，先补一条回归测试，再做最小修复，最后重跑 `verify_cmd` 与 MVE。
+
+`fix/*` 任务的 `collect` 会硬校验 `repro_cmd` 与 `root_cause` 非空，缺失直接 `BLOCKED`；根因与复现命令归档时自动写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md`，供后续排障检索。
 
 **三次上限**：同一问题连续修复 3 次仍失败，必须停下，回到 `docs/02_SPEC.md` 与任务边界复查是否误读需求或接口，把复查结论写入 `HANDOVER.context_notes`（若仍无法定位则按 `BLOCKED` 退回）。禁止继续堆改动试错。
 
@@ -67,6 +80,7 @@ next: verification-before-done
 | `[BLOCKED] 任务卡配置门禁未通过` 且提示 `review_required 必须是布尔值 true 或 false` | 任务卡 `TASK-CONFIG.review_required` 写成了字符串或其他类型 | 改为 JSON 布尔值 `true` 或 `false`（不带引号），重新提交 `main` 后再 `dispatch` |
 | `[BLOCKED] 任务 Txx 的 review_required 为 true，但 HANDOVER 审查记录不完整` | 任务卡要求两阶段审查，但 HANDOVER 缺少 `review_spec` / `review_quality` 的 `PASS` 或 `review_notes` 为空 | 按 `verification-before-done` 第 4 步完成规格符合度与代码质量审查，在沙盒任务卡 HANDOVER JSON 补写三个字段并提交，再重跑 `collect` |
 | `[BLOCKED] 任务 Txx 的 HANDOVER JSON 缺失，或 status 不为 READY_FOR_MERGE，或 mve_passed 不为 true` | 回执没写全，或两处 `status` 不一致 | 在沙盒把 YAML `status` 与 JSON `"status"` 同时改为 `READY_FOR_MERGE`，`mve_passed` 置 `true`，提交后再 `collect` |
+| `[BLOCKED] 任务 Txx 是 fix/* 修复任务，但 HANDOVER 缺少 repro_cmd 或 root_cause` | 修复任务没有记录复现命令或一句话根因 | 按本技能第 0 步与四阶段确认复现和根因，在沙盒任务卡 HANDOVER JSON 补写 `repro_cmd`、`root_cause` 并提交，再重跑 `collect` |
 | `[BLOCKED] 沙盒当前分支为 '...'，与任务卡声明的 '...' 不一致` | 沙盒建错分支 | 核对任务卡 `branch` 与沙盒实际分支，二者必须完全一致 |
 | `[BLOCKED] 检测到越界修改白名单之外的文件，已物理拦截合并` | 子会话改了白名单外的文件 | 在沙盒 `git checkout main -- <越界文件>` 还原；确需修改则回主仓库改任务卡 `whitelist` 并重新派发 |
 | `[BLOCKED] 验收命令实测失败（退出码 N）` | `verify_cmd` 在 script 亲自重跑时不通过 | 回沙盒按原命令重跑，修到通过为止，不许改命令或跳过用例 |
@@ -116,3 +130,5 @@ next: verification-before-done
 **反例 1**：`collect` 报越界修改，直接把文件追加进 `whitelist` 再 `collect`。正确做法是先判断这个文件该不该被改，不该改就还原，该改就回主仓库调整任务边界后重新派发。白名单是边界声明，改动它等于改动契约，必须留痕。
 
 **反例 2**：看到 `STALLED` 立刻 `drop` 重建。正确做法是先看日志，确认是真卡死。有些任务在跑长时间测试，日志只在结束时写入，误判会白丢一轮工作。
+
+**反例 3**：遇到报错先全仓搜索或从头通读模块。正确做法是先读报错第一条与栈顶行号，查 `docs/PROJECT_MAP.md` 锁定文件，再在命中文件内搜索，把范围缩小到单个函数后再分析。全仓扫描会把无关代码一起带进上下文，定位更慢也更容易改错位置。

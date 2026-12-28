@@ -56,6 +56,13 @@ $HeadlessAgentCmd = ""
 
 # 5. 日志无响应判定为 STALLED（疑似卡死）的超时分钟数
 $StallMinutes = 10
+
+# 6. 轻量化体量预算（只打印 [WARN]，不参与 PASS/FAIL，也不阻断合并）
+$BudgetAgentsLines = 200
+$BudgetSkillLines  = 150
+$BudgetScriptLines = 2500
+$BudgetDiffLines   = 400
+$BudgetDiffFiles   = 8
 # ======================================================================
 
 $RepoRoot = (Invoke-QuietNative { git rev-parse --show-toplevel })
@@ -492,6 +499,14 @@ function Update-ProjectMap {
     }
     $files = if ($Doc.handover -and $Doc.handover.delivered_files) { ($Doc.handover.delivered_files -join ", ") } else { "见归档文档" }
     $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { $Doc.title }
+    # 修复任务的根因追加进展望摘要，后续排障可直接按关键词在项目地图里检索
+    $rootCause = ""
+    if ($Doc.handover -and ($Doc.handover.PSObject.Properties.Name -contains "root_cause")) {
+        $rootCause = "$($Doc.handover.root_cause)".Trim()
+    }
+    if (-not [string]::IsNullOrWhiteSpace($rootCause)) {
+        $iface = "根因: $rootCause；接口: $iface"
+    }
     $filesCell = Format-MarkdownCell $files
     $ifaceCell = Format-MarkdownCell $iface
     $row = "| $(Get-Date -Format 'yyyy-MM-dd') | ``$($Doc.task_id)`` | ``$filesCell`` | $ifaceCell |"
@@ -530,10 +545,22 @@ function Update-SessionLog {
     $iface = if ($Doc.handover -and $Doc.handover.public_interface) { $Doc.handover.public_interface } else { "无" }
     $notes = if ($Doc.handover -and $Doc.handover.context_notes) { $Doc.handover.context_notes } else { "无" }
     $nextAct = if ($Doc.handover -and $Doc.handover.next_action) { $Doc.handover.next_action } else { "运行 sync 检查后续波次" }
+    $fixLine = ""
+    $rootCauseLog = ""
+    $reproLog = ""
+    if ($Doc.handover -and ($Doc.handover.PSObject.Properties.Name -contains "root_cause")) {
+        $rootCauseLog = "$($Doc.handover.root_cause)".Trim()
+    }
+    if ($Doc.handover -and ($Doc.handover.PSObject.Properties.Name -contains "repro_cmd")) {
+        $reproLog = "$($Doc.handover.repro_cmd)".Trim()
+    }
+    if ($rootCauseLog -or $reproLog) {
+        $fixLine = "- **根因与复现**：根因：$rootCauseLog；复现命令：$reproLog`n"
+    }
     $entry = @"
 ## $(Get-Date -Format 'yyyy-MM-dd HH:mm') | Agent: Sub-Agent ($($Doc.task_id)) | 归档 $($Doc.title)
 - **改动摘要**：交付文件 ``$files``；对外接口：$iface
-- **交接与坑点备注**：$notes
+$fixLine- **交接与坑点备注**：$notes
 - **验证结果**：门禁 3 白名单与门禁 4 `verify_cmd` 实测通过，已 Squash 合并至 ``main``。
 - **遗留 / 下一步**：$nextAct
 "@
@@ -1050,6 +1077,31 @@ switch ($Command) {
             $slogCount = @(Get-Content -LiteralPath $slogFile -Encoding UTF8).Count
             if ($slogCount -gt 300) {
                 Write-Host "  [WARN] context/SESSION_LOG.md 已有 $slogCount 行（超过 300 行），建议把最早条目归档到 docs/archive/session-log-YYYY.md。" -ForegroundColor Yellow
+            }
+        }
+
+        # 轻量化体量提醒：文档与脚本超出预算时只警告，不改变 9 项 PASS/FAIL 计数
+        $agentsBudgetFile = Join-Path $RepoRoot "AGENTS.md"
+        if (Test-Path $agentsBudgetFile) {
+            $agentsLines = @(Get-Content -LiteralPath $agentsBudgetFile -Encoding UTF8).Count
+            if ($agentsLines -gt $BudgetAgentsLines) {
+                Write-Host "  [WARN] AGENTS.md 已有 $agentsLines 行（预算 $BudgetAgentsLines 行），建议把细节下沉到 docs/WORKFLOW_REF.md 或技能。" -ForegroundColor Yellow
+            }
+        }
+        $selfLines = @(Get-Content -LiteralPath $PSCommandPath -Encoding UTF8).Count
+        if ($selfLines -gt $BudgetScriptLines) {
+            Write-Host "  [WARN] orchestrate.ps1 已有 $selfLines 行（预算 $BudgetScriptLines 行），建议精简或按命令拆分。" -ForegroundColor Yellow
+        }
+        $skillBudgetDir = Join-Path $RepoRoot ".ai\skills"
+        if (Test-Path $skillBudgetDir) {
+            foreach ($sd in @(Get-ChildItem -Path $skillBudgetDir -Directory)) {
+                $sm = Join-Path $sd.FullName "SKILL.md"
+                if (Test-Path $sm) {
+                    $sLines = @(Get-Content -LiteralPath $sm -Encoding UTF8).Count
+                    if ($sLines -gt $BudgetSkillLines) {
+                        Write-Host "  [WARN] .ai/skills/$($sd.Name)/SKILL.md 已有 $sLines 行（预算 $BudgetSkillLines 行），建议精简或把细节移到 references/。" -ForegroundColor Yellow
+                    }
+                }
             }
         }
 
@@ -1678,6 +1730,18 @@ $($rows -join "`n")
                 exit 1
             }
         }
+        # 门禁 2.6：fix/* 修复任务必须留下复现命令与一句话根因，便于同类问题快速检索
+        if ($branch -like "fix/*") {
+            $fixRepro = ""
+            $fixRoot = ""
+            if ($doc.handover.PSObject.Properties.Name -contains "repro_cmd") { $fixRepro = "$($doc.handover.repro_cmd)".Trim() }
+            if ($doc.handover.PSObject.Properties.Name -contains "root_cause") { $fixRoot = "$($doc.handover.root_cause)".Trim() }
+            if ([string]::IsNullOrWhiteSpace($fixRepro) -or [string]::IsNullOrWhiteSpace($fixRoot)) {
+                Write-Host "[BLOCKED] 任务 $id 是 fix/* 修复任务，但 HANDOVER 缺少 repro_cmd（复现命令或稳定失败的测试命令）或 root_cause（一句话根因），拒绝合并！" -ForegroundColor Red
+                Write-Host "  修复：按 .ai/skills/diagnosing-flow/SKILL.md 先复现再修复，在沙盒任务卡 HANDOVER JSON 补写 repro_cmd 与 root_cause 并提交，再重跑 collect。" -ForegroundColor Yellow
+                exit 1
+            }
+        }
         if ([string]::IsNullOrWhiteSpace($branch)) {
             Write-Host "[BLOCKED] 任务 $id 的 branch 字段为空，无法核验改动范围，拒绝合并！" -ForegroundColor Red
             exit 1
@@ -1735,6 +1799,22 @@ $($rows -join "`n")
                 Pop-Location
             }
             Write-Host "  [PASS] 验收命令实测 100% 通过！" -ForegroundColor Green
+        }
+
+        # 轻量化提醒：单任务改动面超过预算时提示复核范围与依赖，不阻断合并
+        $numstatLines = @(Invoke-QuietNative { git -C $wtPath diff --numstat "main...$branch" })
+        $budgetFiles = 0
+        $budgetLines = 0
+        foreach ($nl in $numstatLines) {
+            $nt = "$nl".Trim()
+            if ($nt -match '^(\d+|-)\s+(\d+|-)\s+.+$') {
+                $budgetFiles++
+                if ($Matches[1] -ne '-') { $budgetLines += [int]$Matches[1] }
+                if ($Matches[2] -ne '-') { $budgetLines += [int]$Matches[2] }
+            }
+        }
+        if ($budgetFiles -gt $BudgetDiffFiles -or $budgetLines -gt $BudgetDiffLines) {
+            Write-Host ("  [BUDGET] 本任务改动 {0} 个文件、约 {1} 行，超过提醒线（{2} 文件 / {3} 行）：请主会话复核是否范围失控或引入多余依赖。" -f $budgetFiles, $budgetLines, $BudgetDiffFiles, $BudgetDiffLines) -ForegroundColor Yellow
         }
 
         # 用户文档分片预检：合并前校验路径、分片格式、现存分片与汇总标记，避免合并后失败留下脏现场
