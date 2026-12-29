@@ -51,10 +51,10 @@
 
 #### 3. 本地垃圾回收（防磁盘与内存膨胀）
 - **自动回收**：`sync` 每次巡检结束、`dispatch` 每次派发结束、`collect` 收尾重跑 `sync` 时自动清理超过保留期（默认 7 天）的本地垃圾，不产生 Git 提交；`doctor` 发现可回收残留会打印 `[WARN]` 与可直接复制的 `gc -Apply` 命令。
-- **回收范围**：超期 `.ai/logs/*.log` 与 `backup-*` 目录、孤儿与废弃 Worktree 沙盒、已合并且任务卡已归档的 `feat/*` / `fix/*` 分支、被 `.gitignore` 忽略且超期的开发测试残留（缓存/测试报告/临时目录，以及 `*.tmp`、`*.bak`、`*.orig`、`*.log`、`.coverage` 等临时文件）；模板 `.gitignore` 自带常见临时产物忽略规则，新项目与增量升级的老项目会自动补齐。
-- **永久保留**：活跃任务（`READY` / `WAITING` / `RUNNING` / `READY_FOR_MERGE` / `BLOCKED`）的沙盒与分支、未合并分支、`docs/`、`context/`、`docs/archive/`、`.workbuddy/`、`.ai/logs/skill-gap.log` 与所有 tracked 文件。
-- **手动入口**：`orchestrate.ps1 gc` 只预览清单，`gc -Apply` 立即清理；`sync -NoGC` 关闭当次自动回收；保留期与目录/文件通配符在 `orchestrate.ps1` 顶部 `$GcRetentionDays`、`$GcCacheNames`、`$GcFilePatterns` 调整。
-- **判定原则**：只删「可再生成」或「已合并且已归档」的本地文件，任何 tracked 文件不进入回收范围；孤儿沙盒必须先核验 `.git` 可解析且无未提交改动，无法核验一律保留并提示；删除目录前先解除 Junction 并拒绝递归穿过联接或符号链接；`drop` 遇到未提交改动或未合并提交时，必须输入完整指令 `DROP <Txx>` 二次确认。
+- **回收范围**：超期 `.ai/logs/*.log` 与 `backup-*` 目录、孤儿与废弃 Worktree 沙盒、已合并且任务卡已归档的 `feat/*` / `fix/*` 分支、被 `.gitignore` 忽略且超期的开发测试残留（缓存/测试报告/临时目录，以及 `*.tmp`、`*.bak`、`*.orig`、`*.log`、`.coverage` 等临时文件）、仓库根目录被忽略的旧测试产物（`$GcRootTestFilePatterns`）、超期旧构建目录（`$GcLegacyBuildPatterns`，默认 `dist-*`、`build-*`）、旧安装包目录（`$GcReleaseDirPrefix`，默认 `release-v`），以及配置 `$GcTempWorkspaceDir` 后其中超期的旧目录与本仓库注册的干净旧外部沙盒；模板 `.gitignore` 自带常见临时产物忽略规则，新项目与增量升级的老项目会自动补齐。
+- **永久保留**：活跃任务（`READY` / `WAITING` / `RUNNING` / `READY_FOR_MERGE` / `BLOCKED`）的沙盒与分支、未合并分支、`$GcKeepBuildPaths` 配置的当前构建、旧安装包目录中版本号最高/最新修改与 `package.json` 的 `build.directories.output`、有未提交改动或无法核验的外部沙盒、含 `.git` 的其他仓库临时目录、`docs/`、`context/`、`docs/archive/`、`.workbuddy/`、`.ai/logs/skill-gap.log` 与所有 tracked 文件。
+- **手动入口**：`orchestrate.ps1 gc` 只预览清单，`gc -Apply` 立即清理；`sync -NoGC` 关闭当次自动回收；保留期与回收范围在 `orchestrate.ps1` 顶部 `$GcRetentionDays`、`$GcCacheNames`、`$GcFilePatterns`、`$GcLegacyBuildPatterns`、`$GcKeepBuildPaths`、`$GcReleaseDirPrefix`、`$GcTempWorkspaceDir`、`$GcRootTestFilePatterns` 调整；`$GcTempWorkspaceDir` 只指向本工作流专用目录，避免清掉其他项目的非 Git 临时文件。
+- **判定原则**：只删「可再生成」或「已合并且已归档」的本地文件，任何 tracked 文件不进入回收范围；新增的旧构建、旧安装包、临时区目录与根目录测试产物同样必须同时满足「被 `.gitignore` 忽略」「无 tracked 文件」「早于保留期」；与 `$GcKeepBuildPaths` 存在父子包含关系的目录整项跳过，当前构建不会被父目录缓存回收连带删除；孤儿沙盒与外部沙盒必须先核验 `.git` 可解析且无未提交改动，无法核验一律保留并提示；删除目录前先解除 Junction 并拒绝递归穿过联接或符号链接；`drop` 遇到未提交改动或未合并提交时，必须输入完整指令 `DROP <Txx>` 二次确认。
 
 #### 4. 新需求启动流
 - **规模分级（先定级再选流程，强制项不得越级省略）**：L / M 级（新模块、跨文件接口、数据结构或依赖变化）走满 S1 到 S5；S 级小功能（单文件或 2 到 3 个文件、不改接口与数据结构）用 `01_INTENT` 三问清单、调研可填 `"N/A"`，`02_SPEC` 写对应小节后拆卡；XS 级小 Bug（2 个文件以内）直接走下方 `fix/*` 极简任务卡，第 4 节必须写复现命令与期望/实际结果。拿不准按高一级执行。

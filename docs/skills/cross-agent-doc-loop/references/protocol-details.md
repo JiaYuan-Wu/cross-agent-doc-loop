@@ -64,8 +64,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   2. 超过 1 天的 `.squash_allowlist` 失效凭据。
   3. 孤儿与废弃 Worktree 沙盒 `../<repo>-wt-Txx`：任务卡不存在或已归档，且沙盒无未提交改动；未注册目录必须含 `.ai/scripts/orchestrate.ps1` 且能核验 `.git` 可解析、`git status --porcelain` 为空才回收，无法核验或有改动一律进入 `[KEEP]` 清单保留。
   4. 已合并进 `main` 且任务卡已归档的 `feat/Txx-*` / `fix/Txx-*` 分支；未合并分支只提示不删除。
-  5. 被 `.gitignore` 忽略且早于保留期的构建/测试缓存（`__pycache__`、`.pytest_cache`、`dist`、`build` 等 18 项）。
-  6. 只在 `main` 主仓库执行；沙盒内（`.git` 为文件）直接拒绝。`sync` 每次巡检结束自动执行本回收（`-NoGC` 可关闭）。
+  5. 被 `.gitignore` 忽略且早于保留期的构建/测试缓存（`__pycache__`、`.pytest_cache`、`dist`、`build` 等 31 项）与临时文件（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage` 等 15 项）。
+  6. 仓库根目录被忽略且超期的旧测试产物（`$GcRootTestFilePatterns`，只匹配根目录，子目录同名文件不动）。
+  7. 可再生成的旧构建产物（`$GcLegacyBuildPatterns`，默认 `dist-*`、`build-*`，支持通配符，不含通配符时匹配目录自身）与根目录旧安装包目录（`$GcReleaseDirPrefix`，默认 `release-v`，始终保留版本号最高/最新修改、`package.json` 的 `build.directories.output` 与「前缀 + 当前版本号」目录）；均要求被 `.gitignore` 忽略、无 tracked 文件且超期，`$GcKeepBuildPaths` 及其父目录不会被回收。
+  8. 配置 `$GcTempWorkspaceDir` 后，回收该临时区内超期且不含 `.git` 的旧目录，以及注册在该区内、`git status --porcelain` 干净且超期的本仓库外部 worktree；有未提交改动或无法核验的外部沙盒进入 `[KEEP]`，含 `.git` 的其他仓库目录与目录联接跳过。
+  9. 只在 `main` 主仓库执行；沙盒内（`.git` 为文件）直接拒绝。`sync` 每次巡检结束、`dispatch` 每次派发结束自动执行本回收（`-NoGC` 可关闭）。
 
 - **`tag` 主会话收尾**：在 `main` 且工作区干净时运行；当前提交已带版本 tag 则跳过；否则按主干最高 `vX.Y.Z` 取 patch 加一，`CURRENT.md` 版本行未更新时补写，同时单独核对并同步 `README.md` 的「当前版本」行（`CURRENT.md` 已手动预写时也会同步 `README.md`），需要时生成 `chore(release)` 收尾提交，再打新 tag（失败退出码 1）。
 

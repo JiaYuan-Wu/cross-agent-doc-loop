@@ -138,7 +138,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `collect` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect T01` | 执行六道硬门禁（含修复任务门禁 2.6：`fix/*` 的 `HANDOVER` 必须填 `repro_cmd` 与 `root_cause`） -> 改动面超预算时打印 `[BUDGET]` 提醒 -> Squash 合并 -> 冒烟 -> 预检并自动汇总用户文档分片到 `README.md` 与 `docs/小白操作手册.md` -> 归档任务卡 -> 追加 `PROJECT_MAP.md`（含根因，任务号链接到归档任务卡）与 `context/SESSION_LOG.md` -> 解锁下游 -> **同提交写入 `context/CURRENT.md` 新版本号并打主干版本 tag**（失败即阻断收尾） -> 清理沙盒与分支 -> 重跑 `sync`（带 `-NoAutoMerge` 防递归） | 主仓库在 `main` 且干净，沙盒无未提交改动 |
 | `drop` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 drop T01` | 先盘点未提交改动与未合并到 main 的提交：有风险时列出文件清单与提交列表，要求输入完整指令 `DROP T01` 才继续；无风险时输入 `y`。确认后解除 Junction 映射并销毁指定任务沙盒与临时分支（同时覆盖 `feat/*` 与 `fix/*`），完成后自动 `sync` | 无风险输入 `y`；存在未提交改动或未合并提交时必须输入 `DROP <Txx>` |
 | `tag` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 tag` | 主会话直接提交到 `main` 后收尾：当前提交未带版本 tag 时，按主干最高 `vX.Y.Z` 取 patch 加一；若 `CURRENT.md` 版本行尚未改成新版本，自动补写并同步 `README.md` 的「当前版本」行（`CURRENT.md` 已手动预写时也会单独核对并同步 `README.md`），生成一条 `chore(release)` 收尾提交，再打新 tag | 主仓库在 `main` 且干净；当前提交已带 tag 则跳过 |
-| `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存）；孤儿沙盒须先核验 `.git` 可解析且无未提交改动才能回收，无法核验或有改动的一律保留；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
+| `gc` | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 gc` | 扫描并列出可回收垃圾（超期日志、旧备份、孤儿沙盒、已合并分支、构建缓存、旧构建产物、旧安装包目录、根目录测试产物、系统临时区旧目录与外部旧沙盒）；孤儿与外部沙盒须先核验干净才能回收，无法核验或有改动的一律保留；加 `-Apply` 才真正删除 | 无。`gc` 默认只预览，`gc -Apply` 才删除 |
 
 ### 3. `collect` 的六道门禁
 
@@ -175,6 +175,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | `$GcFilePatterns` | `*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.swp`、`*.tsbuildinfo`、`.coverage`、`.DS_Store` 等 15 项 | 允许回收的临时/测试文件通配符，仅当已被 `.gitignore` 忽略且未被跟踪时才生效 |
 | `$GcProtectedRelPaths` | `.git`、`.workbuddy`、`docs`、`context`、`.ai\scripts`、`.ai\skills`、`.ai\hooks` | 受保护路径前缀，即使被忽略也绝不进入回收清单 |
 | `$GcBranchPrefixes` | `feat`、`fix` | 允许按「已合并且任务卡已归档」回收的分支前缀 |
+| `$GcLegacyBuildPatterns` | `@("dist-*", "build-*")` | 旧的、可再生成的构建产物目录模式（相对仓库根目录，支持通配符；不含通配符时该目录自身作为候选）；仅回收被 `.gitignore` 忽略、无 tracked 文件且超期的目录，默认 `dist-*` / `build-*` 可按项目需要改为 `backend\dist\*`、`backend\build` 等，留空关闭 |
+| `$GcKeepBuildPaths` | `@()` | 始终保留的构建路径（相对仓库根目录，精确或父子包含关系，例如当前构建输出 `backend\dist\workbench-backend`）；与旧构建回收或缓存回收存在父子包含关系时整项跳过，避免父目录被连带删除 |
+| `$GcReleaseDirPrefix` | `release-v` | 仓库根目录旧安装包目录前缀；留空关闭。始终保留版本号最高与最新修改的目录、`package.json` 的 `build.directories.output` 指向目录、以及「前缀 + 当前版本号」目录，其余超期且被忽略的目录才回收 |
+| `$GcTempWorkspaceDir` | `""` | 工作流系统临时区（留空关闭，示例 `Join-Path ([IO.Path]::GetTempPath()) "opencode"`）；只回收其中超期且不含 `.git` 的旧目录，以及本仓库注册在该区内、干净且超期的旧 worktree；有改动或无法核验的外部沙盒进 `[KEEP]`。只指向本工作流专用目录，避免误删其他项目的非 Git 临时文件 |
+| `$GcRootTestFilePatterns` | `@()` | 仅匹配仓库根目录（不扫子目录）、已被 `.gitignore` 忽略且超期的旧测试产物通配符（留空关闭，示例 `".agent-browser-*.html"`、`"*.png"`） |
 | `$BudgetAgentsLines` | `200` | `AGENTS.md` 行数提醒线，超过时 `doctor` 打印 `[WARN]`，不阻断 |
 | `$BudgetSkillLines` | `150` | 单个 `SKILL.md` 行数提醒线，超过时 `doctor` 打印 `[WARN]` |
 | `$BudgetScriptLines` | `2500` | `orchestrate.ps1` 行数提醒线，超过时 `doctor` 提示精简或按命令拆分 |
@@ -188,14 +193,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | 运行时残留 | `.ai/logs/*.log`、`backup-*`、`.squash_allowlist` | 日志与备份早于保留期；allowlist 超过 1 天 | `skill-gap.log` |
 | 沙盒残留 | `../<repo>-wt-Txx` | 任务卡不存在或已归档，且沙盒无未提交改动；未注册目录需含 `.ai/scripts/orchestrate.ps1`，且必须能核验 `.git` 可解析、`git status --porcelain` 为空 | 活跃任务沙盒（任何非归档状态）；无法核验状态或有未提交改动的孤儿沙盒 |
 | 分支残留 | `feat/Txx-*`、`fix/Txx-*` | 已合并进 `main` 且任务卡已归档 | 未合并分支（只提示，不删除） |
-| 开发测试残留 | 缓存/测试报告/临时目录（`__pycache__`、`.pytest_cache`、`coverage`、`htmlcov`、`test-results`、`playwright-report`、`dist`、`build`、`.cache`、`tmp`、`temp` 等）与临时文件（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage`、`.DS_Store` 等） | 已被 `.gitignore` 忽略、未被 Git 跟踪，且最新修改时间早于保留期（目录按内部最新文件时间计算） | 受保护路径（`.workbuddy/`、`docs/`、`context/` 等）、所有 tracked 文件、`node_modules` / `.venv` 等昂贵依赖 |
+| 开发测试残留 | 缓存/测试报告/临时目录（`__pycache__`、`.pytest_cache`、`coverage`、`htmlcov`、`test-results`、`playwright-report`、`dist`、`build`、`.cache`、`tmp`、`temp` 等）与临时文件（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage`、`.DS_Store` 等） | 已被 `.gitignore` 忽略、未被 Git 跟踪，且最新修改时间早于保留期（目录按内部最新文件时间计算） | 受保护路径（`.workbuddy/`、`docs/`、`context/` 等）、所有 tracked 文件、`node_modules` / `.venv` 等昂贵依赖、`$GcKeepBuildPaths` 包含关系内的目录 |
+| 旧构建产物 | 匹配 `$GcLegacyBuildPatterns` 的目录（默认根目录 `dist-*`、`build-*`） | 已被 `.gitignore` 忽略、无 tracked 文件、最新修改时间早于保留期，且不在 `$GcKeepBuildPaths` 的父子包含范围内 | 当前构建（`$GcKeepBuildPaths`）、保留期内目录、非忽略或含 tracked 文件的目录 |
+| 旧安装包目录 | 根目录 `$GcReleaseDirPrefix*` 目录（默认 `release-v*`） | 已被 `.gitignore` 忽略、无 tracked 文件、早于保留期，且不是保留目录 | 版本号最高/最新修改的目录、`package.json` 的 `build.directories.output`、前缀加当前版本号目录 |
+| 临时区残留 | `$GcTempWorkspaceDir` 下的旧目录，以及注册在该区内的本仓库外部 worktree | 旧目录：不含 `.git` 且最新修改时间早于保留期；外部 worktree：`git status --porcelain` 干净且早于保留期，删除走 `git worktree remove --force` 并 `prune` | 含 `.git` 的其他仓库目录、最近使用的目录与 worktree、有未提交改动或无法核验的外部沙盒、目录联接/符号链接 |
+| 根目录测试产物 | 仓库根目录下文件名匹配 `$GcRootTestFilePatterns` 的文件 | 已被 `.gitignore` 忽略、未被跟踪、早于保留期，且只匹配根目录 | 子目录中的同名文件、保留期内文件与受保护路径 |
 
 执行约束：
 1. 只在 `main` 分支、主仓库根目录执行；脚本检测到 Worktree 沙盒（`.git` 为文件）会直接拒绝运行。
 2. `gc` 默认只打印清单，不删除；`gc -Apply` 才执行。`sync` 与 `dispatch` 每次自动执行删除（可加 `-NoGC` 关闭），`collect` 收尾重跑 `sync` 时同样自动清理。`doctor` 为只读体检，发现可回收残留时打印 `[WARN]` 与 `gc -Apply` 命令，不参与 PASS/FAIL 判定。
 3. 删除沙盒统一先解除 Junction 映射再走 `git worktree remove`：默认不带 `--force`，只有 `collect`（已过脏检查）与用户二次确认后的 `drop` 才带 `--force`；删除后补 `git worktree prune`。删除分支走 `git branch -d`，失败即保留并打印原因。删除缓存/临时目录前会解除已知 Junction，若目标本身是联接或目录内仍有联接、符号链接，则保留并在 `[KEEP]` 中提示。
-4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收；`gc -Apply` 会在结尾追加 `worktree prune`。孤儿沙盒如有未提交改动或无法核验，会出现在跳过清单并提示人工处理。
+4. 任何一步失败都只打印 `[KEEP]` 原因，不中断后续回收；`gc -Apply` 会在结尾追加 `worktree prune`。孤儿沙盒与外部沙盒如有未提交改动或无法核验，会出现在跳过清单并提示人工处理。
 5. 模板 `.gitignore` 与 `init-project.ps1` 自带常见开发测试残留忽略规则（`/tmp/`、`/temp/`、`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage`、`htmlcov/`、`test-results/`、`playwright-report/`、`node_modules/`、`dist/`、`build/`、`coverage/`、`.cache/` 等），老项目增量升级时自动补齐缺失行，确保这些文件能被 Git 忽略并被 GC 纳入回收范围；`node_modules/` 仅忽略、不回收。
+6. 旧构建、旧安装包、临时区目录、外部旧沙盒与根目录测试产物统一遵循「被 `.gitignore` 忽略 + 无 tracked 文件 + 超期」前置条件；新增目标按规范化全路径去重，目录联接与符号链接跳过；`$GcTempWorkspaceDir` 仅配置本工作流专用临时区，若指向多个项目共用的临时目录，其中超期的非 Git 目录也会被回收。
 
 ### 6. 规模分级与 `fix/*` 小 Bug 快速通道规则
 
@@ -222,7 +232,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **自动合并**：`sync` 巡检发现 `READY_FOR_MERGE` 任务，且主仓库在 `main` 并干净时，自动逐个 `collect`。`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge`，阻断递归回环；也可在手动 `sync -NoAutoMerge` 时关闭自动合并。
 - **版本 tag（每次改动必递增）**：`collect` 在合并提交内同步写入 `context/CURRENT.md` 新版本号（并同步 `README.md` 的「当前版本」行）后打同号 tag，主会话直接提交到 `main` 后运行 `orchestrate.ps1 tag` 自动补写并打 tag。版本号只认 `main` 一处，会话不自定版本，不同内容禁止复用同一版本号，tag 失败禁止宣布完成。
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
-- **垃圾回收**：`sync` 与 `dispatch` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），`collect` 收尾重跑 `sync` 时同样清理，主仓库不在 `main` 时整体跳过；`doctor` 发现可回收残留会输出 `[WARN]` 与 `gc -Apply` 命令；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
+- **垃圾回收**：`sync` 与 `dispatch` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），`collect` 收尾重跑 `sync` 时同样清理，主仓库不在 `main` 时整体跳过；除日志/备份/沙盒/分支/缓存/临时文件外，还会回收超期旧构建、旧安装包目录、仓库根目录旧测试产物，以及配置后的系统临时区旧目录与外部旧沙盒；`$GcKeepBuildPaths` 与缓存回收有包含关系时整项跳过；`doctor` 发现可回收残留会输出 `[WARN]` 与 `gc -Apply` 命令；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
 - **定位与轻量化闭环**：`fix/*` 归档时 `root_cause` 与 `repro_cmd` 自动写入 `PROJECT_MAP.md` 摘要与 `SESSION_LOG.md`；`doctor` 对 `AGENTS.md`、单个 `SKILL.md` 与 `orchestrate.ps1` 超预算输出 `[WARN]`，`collect` 对单任务改动超预算输出 `[BUDGET]`，均不影响 9 项 PASS/FAIL 计数。
 
 ---

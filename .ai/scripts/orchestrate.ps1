@@ -105,6 +105,16 @@ $GcFilePatterns = @(
 $GcProtectedRelPaths = @(".git", ".workbuddy", "docs", "context", ".ai\scripts", ".ai\skills", ".ai\hooks")
 # 允许按「已合并且任务卡已归档」回收的分支前缀
 $GcBranchPrefixes = @("feat", "fix")
+# 旧构建产物路径模式（相对仓库根目录；仅回收已被 .gitignore 忽略、无 tracked 文件且超保留期的目录；支持通配符，例如 backend\dist\*、backend\build*）
+$GcLegacyBuildPatterns = @("dist-*", "build-*")
+# 旧构建产物中始终保留的路径（相对仓库根目录，精确或父子包含关系；例如当前构建输出 backend\dist\workbench-backend）
+$GcKeepBuildPaths = @()
+# 根目录旧安装包目录前缀（例如 release-v；留空关闭；始终保留版本号最高/最新修改的目录与 package.json 的 build.directories.output）
+$GcReleaseDirPrefix = "release-v"
+# 工作流系统临时区（留空关闭；示例：Join-Path ([IO.Path]::GetTempPath()) "opencode"；只回收其中超期旧目录与本仓库注册的干净旧 worktree）
+$GcTempWorkspaceDir = ""
+# 仅匹配仓库根目录（不含子目录）、已被 .gitignore 忽略的旧测试产物通配符（留空关闭；示例：".agent-browser-*.html", "*.png"）
+$GcRootTestFilePatterns = @()
 
 # 所有终端提示与 STATE.md 下一步指令统一使用可直接复制的完整命令
 $RunPrefix  = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$RepoRoot\.ai\scripts\orchestrate.ps1`""
@@ -808,6 +818,23 @@ function Invoke-GarbageCollection {
         return $false
     }
 
+    function Get-NormalizedPath {
+        param([string]$Path)
+        try { return [IO.Path]::GetFullPath($Path.Replace('/', '\')).TrimEnd('\').ToLowerInvariant() }
+        catch { return $Path.Replace('/', '\').TrimEnd('\').ToLowerInvariant() }
+    }
+
+    function Test-IgnoredUntrackedPath {
+        param([string]$RelPath)
+        $norm = $RelPath.Trim().TrimEnd('/').Replace('/', '\')
+        Invoke-QuietNative { git -C $root check-ignore -q -- $norm } | Out-Null
+        if ($LASTEXITCODE -ne 0) { return $false }
+        $tracked = ((Invoke-QuietNative { git -C $root ls-files -- $norm }) | Out-String).Trim()
+        return [string]::IsNullOrWhiteSpace($tracked)
+    }
+
+    $rootNorm = Get-NormalizedPath $root
+
     # 0) 只在主干执行，避免在沙盒内误删共享资源（空仓库首次提交前 HEAD 为游离状态，视同 main）
     $branch = ((Invoke-QuietNative { git -C $root rev-parse --abbrev-ref HEAD }) | Out-String).Trim()
     if ($branch -ne "main" -and $branch -ne "HEAD") {
@@ -842,13 +869,21 @@ function Invoke-GarbageCollection {
         }
     }
 
-    # 3) 孤儿与废弃沙盒（同级目录 <repo>-wt-Txx）
+    # 3) 孤儿与废弃沙盒（同级目录 <repo>-wt-Txx）与系统临时工作区内的外部 worktree
+    $tempWorkspaceNorm = ""
+    if (-not [string]::IsNullOrWhiteSpace($GcTempWorkspaceDir)) {
+        $tempWorkspaceNorm = Get-NormalizedPath $GcTempWorkspaceDir
+    }
+    $externalWorktreePaths = New-Object System.Collections.ArrayList
     $registered = @{}
     $wtRaw = ((Invoke-QuietNative { git -C $root worktree list --porcelain }) | Out-String)
     foreach ($line in ($wtRaw -split '\r?\n')) {
         if ($line -match '^worktree\s+(.+)$') {
             $p = $Matches[1].Trim().Replace('/', '\').TrimEnd('\')
             $registered[$p.ToLower()] = $true
+            if ($tempWorkspaceNorm -ne "" -and (Test-Path -LiteralPath $p) -and (Get-NormalizedPath $p).StartsWith($tempWorkspaceNorm + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                [void]$externalWorktreePaths.Add($p)
+            }
         }
     }
     if (Test-Path $parentDir) {
@@ -895,6 +930,26 @@ function Invoke-GarbageCollection {
             }
     }
 
+    # 3.5) 注册在系统临时工作区内的外部旧沙盒：必须干净且超期才回收，否则保留待人工确认
+    $externalWorktreeSkip = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($wtPath in $externalWorktreePaths) {
+        $wtNorm = Get-NormalizedPath $wtPath
+        if ($wtNorm -ieq $rootNorm) { continue }
+        if (-not (Test-Path -LiteralPath $wtPath)) { continue }
+        $wtStatusRaw = ((Invoke-QuietNative { git -C $wtPath status --porcelain }) | Out-String)
+        $wtStatusOk = ($LASTEXITCODE -eq 0)
+        $wtDirty = $wtStatusRaw.Trim()
+        if (-not $wtStatusOk -or -not [string]::IsNullOrWhiteSpace($wtDirty)) {
+            [void]$externalWorktreeSkip.Add($wtNorm)
+            [void]$skips.Add("$(Split-Path -Leaf $wtPath)（外部沙盒有未提交改动或无法核验，保留待人工确认）")
+            continue
+        }
+        if ((Get-LatestWriteTime -Path $wtPath) -lt $cutoff) {
+            [void]$externalWorktreeSkip.Add($wtNorm)
+            Add-Target $wtPath "外部旧沙盒" "externalWorktree"
+        }
+    }
+
     # 4) 已合并且任务卡已归档的孤立分支；未合并分支只提示不动
     $mergedRaw = ((Invoke-QuietNative { git -C $root branch --merged main "--format=%(refname:short)" }) | Out-String)
     foreach ($line in ($mergedRaw -split '\r?\n')) {
@@ -912,7 +967,108 @@ function Invoke-GarbageCollection {
         }
     }
 
-    # 5) 已被 git 忽略的开发与测试残留：缓存/报告目录、临时文件；超过保留期才删，受保护路径与 tracked 一律不碰
+    # 4.5) 可再生成的旧构建产物与旧安装包目录（仅回收已忽略、无 tracked 文件且超保留期的目录；当前构建与最新/当前输出始终保留）
+    $seenTargetPaths = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($existingTarget in $targets) {
+        if ($existingTarget.Method -ne "branch") { [void]$seenTargetPaths.Add((Get-NormalizedPath $existingTarget.Path)) }
+    }
+    $keepBuildNorms = @()
+    foreach ($kp in $GcKeepBuildPaths) {
+        if (-not [string]::IsNullOrWhiteSpace($kp)) { $keepBuildNorms += Get-NormalizedPath (Join-Path $root $kp) }
+    }
+    foreach ($buildPattern in $GcLegacyBuildPatterns) {
+        if ([string]::IsNullOrWhiteSpace($buildPattern)) { continue }
+        # 含通配符时按模式匹配子目录；不含通配符时目录自身就是候选（Get-ChildItem 对精确目录只会列出内容）
+        $matchedDirs = @()
+        if ($buildPattern -match '[*?\[]') {
+            $matchedDirs = @(Get-ChildItem -Path (Join-Path $root $buildPattern) -Directory -Force -ErrorAction SilentlyContinue)
+        } else {
+            $exactBuildPath = Join-Path $root $buildPattern
+            if (Test-Path -LiteralPath $exactBuildPath -PathType Container) { $matchedDirs = @(Get-Item -LiteralPath $exactBuildPath -Force) }
+        }
+        foreach ($buildDir in $matchedDirs) {
+            if ($buildDir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $buildNorm = Get-NormalizedPath $buildDir.FullName
+            if (-not $buildNorm.StartsWith($rootNorm + '\', [StringComparison]::OrdinalIgnoreCase)) { continue }
+            $keepHit = $false
+            foreach ($kn in $keepBuildNorms) {
+                if ($buildNorm -eq $kn -or $kn.StartsWith($buildNorm + '\') -or $buildNorm.StartsWith($kn + '\')) { $keepHit = $true; break }
+            }
+            if ($keepHit) { continue }
+            if ($seenTargetPaths.Contains($buildNorm)) { continue }
+            $buildRel = $buildDir.FullName.Substring($root.TrimEnd('\').Length + 1)
+            if (-not (Test-IgnoredUntrackedPath $buildRel)) { continue }
+            if ((Get-LatestWriteTime -Path $buildDir.FullName) -lt $cutoff) {
+                [void]$seenTargetPaths.Add($buildNorm)
+                Add-Target $buildDir.FullName "旧构建产物" "file"
+            }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($GcReleaseDirPrefix)) {
+        $releaseDirs = @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name.StartsWith($GcReleaseDirPrefix, [StringComparison]::OrdinalIgnoreCase) -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+        if ($releaseDirs.Count -gt 0) {
+            $pkgOutNorm = ""
+            $pkgVersion = ""
+            try {
+                $packagePath = Join-Path $root "package.json"
+                if (Test-Path -LiteralPath $packagePath) {
+                    $pkgData = Get-Content -LiteralPath $packagePath -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if ($pkgData.version) { $pkgVersion = [string]$pkgData.version }
+                    $outDir = [string]$pkgData.build.directories.output
+                    if (-not [string]::IsNullOrWhiteSpace($outDir)) {
+                        $outPath = Join-Path $root ($outDir.Replace('/', '\'))
+                        if (Test-Path -LiteralPath $outPath) { $pkgOutNorm = Get-NormalizedPath $outPath }
+                    }
+                }
+            } catch { }
+            $sortedRelease = @($releaseDirs | Sort-Object @{ Expression = {
+                $verText = $_.Name.Substring($GcReleaseDirPrefix.Length)
+                $verMatch = [regex]::Match($verText, '(\d+(?:\.\d+){0,3})')
+                if ($verMatch.Success) { try { [version]$verMatch.Groups[1].Value } catch { [version]"0.0.0" } } else { [version]"0.0.0" }
+            }; Descending = $true }, @{ Expression = { $_.LastWriteTime }; Descending = $true })
+            $keepRelease = New-Object System.Collections.Generic.HashSet[string]
+            if ($sortedRelease.Count -gt 0) { [void]$keepRelease.Add((Get-NormalizedPath $sortedRelease[0].FullName)) }
+            if ($pkgOutNorm -ne "") { [void]$keepRelease.Add($pkgOutNorm) }
+            if ($pkgVersion -ne "") {
+                $verDir = Join-Path $root ($GcReleaseDirPrefix + $pkgVersion)
+                if (Test-Path -LiteralPath $verDir) { [void]$keepRelease.Add((Get-NormalizedPath $verDir)) }
+            }
+            foreach ($rd in $sortedRelease) {
+                $rdNorm = Get-NormalizedPath $rd.FullName
+                if ($keepRelease.Contains($rdNorm)) { continue }
+                if ($seenTargetPaths.Contains($rdNorm)) { continue }
+                $rdRel = $rd.FullName.Substring($root.TrimEnd('\').Length + 1)
+                if (-not (Test-IgnoredUntrackedPath $rdRel)) { continue }
+                if ((Get-LatestWriteTime -Path $rd.FullName) -lt $cutoff) {
+                    [void]$seenTargetPaths.Add($rdNorm)
+                    Add-Target $rd.FullName "旧安装包目录" "file"
+                }
+            }
+        }
+    }
+
+    # 4.8) 系统临时工作区中的旧目录（已注册 worktree 单独处理；含 .git 的其他仓库目录一律保留，避免跨项目误删）
+    if ($tempWorkspaceNorm -ne "" -and (Test-Path -LiteralPath $GcTempWorkspaceDir)) {
+        foreach ($tempDir in @(Get-ChildItem -LiteralPath $GcTempWorkspaceDir -Directory -Force -ErrorAction SilentlyContinue)) {
+            if ($tempDir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $tempNorm = Get-NormalizedPath $tempDir.FullName
+            if ($seenTargetPaths.Contains($tempNorm)) { continue }
+            if ($externalWorktreeSkip.Contains($tempNorm)) { continue }
+            $registeredHere = $false
+            foreach ($wtPath in $externalWorktreePaths) {
+                if ((Get-NormalizedPath $wtPath) -eq $tempNorm) { $registeredHere = $true; break }
+            }
+            if ($registeredHere) { continue }
+            if (Test-Path -LiteralPath (Join-Path $tempDir.FullName ".git")) { continue }
+            if ((Get-LatestWriteTime -Path $tempDir.FullName) -lt $cutoff) {
+                [void]$seenTargetPaths.Add($tempNorm)
+                Add-Target $tempDir.FullName "旧临时目录" "file"
+            }
+        }
+    }
+
+    # 5) 已被 git 忽略的开发与测试残留：缓存/报告目录、临时文件与根目录测试产物；超过保留期才删，受保护路径与 tracked 一律不碰
     $ignoredText = ((Invoke-QuietNative { git -C $root -c core.quotepath=false ls-files --others --ignored --exclude-standard --directory }) | Out-String)
     foreach ($rel in ($ignoredText -split '\r?\n')) {
         $item = $rel.Trim().TrimEnd('/')
@@ -922,6 +1078,14 @@ function Invoke-GarbageCollection {
         if (-not (Test-Path -LiteralPath $full)) { continue }
         $info = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
         if ($null -eq $info) { continue }
+        if ($seenTargetPaths.Contains((Get-NormalizedPath $full))) { continue }
+        # 与配置的保留构建路径存在包含关系时整项跳过，避免父目录（如 backend\dist）被当作缓存整目录回收
+        $keepConflict = $false
+        $itemNorm = Get-NormalizedPath $full
+        foreach ($kn in $keepBuildNorms) {
+            if ($itemNorm -eq $kn -or $kn.StartsWith($itemNorm + '\', [StringComparison]::OrdinalIgnoreCase) -or $itemNorm.StartsWith($kn + '\', [StringComparison]::OrdinalIgnoreCase)) { $keepConflict = $true; break }
+        }
+        if ($keepConflict) { continue }
         $leaf = Split-Path $item -Leaf
         $kind = ""
         if ($info.PSIsContainer) {
@@ -929,6 +1093,11 @@ function Invoke-GarbageCollection {
         } else {
             foreach ($pat in $GcFilePatterns) {
                 if ($leaf -like $pat) { $kind = "临时文件"; break }
+            }
+            if ([string]::IsNullOrWhiteSpace($kind) -and ($item -notmatch '[\\/]')) {
+                foreach ($pat in $GcRootTestFilePatterns) {
+                    if ($leaf -like $pat) { $kind = "根目录测试产物"; break }
+                }
             }
         }
         if ([string]::IsNullOrWhiteSpace($kind)) { continue }
@@ -983,6 +1152,10 @@ function Invoke-GarbageCollection {
                     $wtRemoved = Remove-WorktreeSafely -WtPath $t.Path -Force
                     if (-not $wtRemoved) { throw "worktree remove 未生效" }
                 }
+                "externalWorktree" {
+                    $wtRemoved = Remove-WorktreeSafely -WtPath $t.Path -Force
+                    if (-not $wtRemoved) { throw "外部 worktree remove 未生效" }
+                }
                 "orphan" {
                     # 已核验干净的孤儿沙盒：先解除 Junction 再删除，避免误伤主仓库依赖
                     Remove-JunctionLinks -BasePath $t.Path
@@ -1035,7 +1208,7 @@ switch ($Command) {
         Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 更新 CURRENT 版本 -> 打 tag"
         Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支"
         Write-Host "  tag             主会话直接提交到 main 后补写 CURRENT.md 版本号并打新版本 tag"
-        Write-Host "  gc              回收超期日志/缓存/测试报告/临时文件/孤儿沙盒/已合并分支（默认预览，加 -Apply 才删除；sync 与 dispatch 自动执行）`n"
+        Write-Host "  gc              回收超期日志/缓存/测试报告/临时文件/根目录测试产物/孤儿沙盒/已合并分支/旧构建/旧安装包/旧外部沙盒与临时目录（默认预览，加 -Apply 才删除；sync 与 dispatch 自动执行）`n"
     }
 
     "doctor" {

@@ -208,3 +208,13 @@
   3. 文档同步：上游 `SKILL.md` 升级说明与大白话指令、模板决策 D-26、项目 `README.md` 与 `docs/小白操作手册.md` 补充新项目与老项目升级两种命令；上游技能升 `v1.12.0`（对应项目 `v1.0.21`）。
 - **原因**：默认模式会跳过已存在的规则文件，存量项目无法获得后续新增的红线与门禁；全量覆盖又可能丢项目定制规则。升级模式把「规则统一」与「业务数据保留」分开处理，并提供可回滚备份。
 - **边界**：被覆盖的规则文件中如含项目自定义补充，需要从备份手工合并；升级不会改动 `context/` 决策记录与业务文档；备份位于 `.ai/logs/` 下，会被 `gc` 按 7 天保留期回收，需要长期保留时手工转存。已用临时仓库端到端实测：默认模式保留旧规则；升级模式只更新 5 个被修改的规则文件并生成 5 份备份，业务文档、参考资料索引、`CURRENT.md` 与 `.gitignore` 自定义行均保留，脚本 BOM 与 `doctor` 9 项通过；第二次执行输出 23 个 `[LATEST]`、0 个 `[UPGRADE]` 且不新增备份；测试目录已清理。
+
+## D-28：垃圾回收扩展旧构建、旧安装包、根目录测试产物与系统临时区
+- **结论**：
+  1. 参照 `F:\workbuddy-workspace\电商总控工作台` 的 GC 实践做通用化，`orchestrate.ps1` 顶部新增 5 个配置：`$GcLegacyBuildPatterns`（默认 `@("dist-*", "build-*")`，支持通配符，不含通配符时目录自身作为候选）、`$GcKeepBuildPaths`（默认空，始终保留的当前构建路径）、`$GcReleaseDirPrefix`（默认 `release-v`）、`$GcTempWorkspaceDir`（默认空）、`$GcRootTestFilePatterns`（默认空）。
+  2. 旧构建与旧安装包：只回收被 `.gitignore` 忽略、无 tracked 文件且超期的目录；旧安装包始终保留「版本号最高/最新修改 + `package.json` 的 `build.directories.output` + 前缀加当前版本号」；与 `$GcKeepBuildPaths` 存在父子包含关系的路径整项跳过（同时保护缓存回收与旧构建回收），避免父目录（如 `backend\dist`）被当作缓存连带删除；精确路径模式修复为匹配目录自身。
+  3. 系统临时区：只回收 `$GcTempWorkspaceDir` 下超期且不含 `.git` 的旧目录，以及 `git worktree list --porcelain` 确认注册在该区内的本仓库 worktree；后者必须 `git status --porcelain` 干净且超期，删除走 `Remove-WorktreeSafely -Force` 与 `git worktree prune`；脏或无法核验的外部沙盒进 `[KEEP]`，含 `.git` 的其他仓库目录与目录联接跳过。
+  4. 根目录测试产物只匹配仓库根目录文件（路径不含分隔符），子目录同名文件不回收；所有新增目标按规范化全路径去重，加入前仍校验 ignored 与无 tracked 文件。
+  5. 文档同步：模板 `AGENTS.md`、`WORKFLOW_REF.md` 配置表与回收规则表、`references/protocol-details.md`、模板 `context/CURRENT.md` 与决策 D-27 同步；项目 `AGENTS.md`、`docs/WORKFLOW_REF.md`、`README.md`、`docs/小白操作手册.md` 更新；技能副本整体重建并脱敏；上游技能升 `v1.13.0`（对应项目 `v1.0.22`）。
+- **原因**：长期迭代项目会堆积旧构建、旧安装包、系统临时区旧沙盒会话与仓库根目录测试文件；直接扩大 `$GcCacheNames` 会扩大误删面。把项目特有的路径规则提升为顶部配置，并统一复用「ignored + 无 tracked + 超期」与保留白名单，可以在不牺牲安全边界的前提下回收数 GB 级冗余。
+- **边界**：模板默认只启用通用低风险项（`dist-*`、`build-*`、`release-v`）；`$GcTempWorkspaceDir` 与 `$GcRootTestFilePatterns` 默认空需项目按需配置，`$GcTempWorkspaceDir` 只应指向本项目专用临时区；`$GcLegacyBuildPatterns` 默认模式若项目有被忽略且超期的同名目录（如 `dist-old`）会被回收，可清空或调整该变量关闭；`-UpgradeRules` 覆盖规则文件会覆盖项目在顶部做的 GC 定制，需从备份合并。已用临时仓库端到端实测：14 项目标（外部旧沙盒、6 个旧构建、2 个旧安装包、旧临时目录、3 个根目录测试产物、根目录临时文件）全部按类回收；保留项（保留期内构建与测试产物、含 tracked 文件的忽略目录、非忽略目录、当前构建 `workbench-backend`、`release-v1.0.3`/`v1.0.5`、子目录同名文件、`docs/old.tmp`、含 `.git` 的临时目录、目录联接、脏与最近使用的外部 worktree）全部留存；`wt-dirty` 进入 `[KEEP]` 并提示；缓存规则不再整项回收 `backend\dist`；`sync` 自动回收新增旧构建、`doctor` 保持 9 项 PASS；测试目录与脚本已清理。

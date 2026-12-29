@@ -171,3 +171,13 @@
   3. 备份位于 `.ai/logs/` 下，已被 `.gitignore` 忽略并由 `gc` 按 7 天保留期回收；需要长期保存时手工转存。
 - **原因**：默认模式会跳过已存在的规则文件，存量项目无法获得后续新增的红线与门禁；全量覆盖又可能丢项目定制规则。升级模式把「规则统一」与「业务数据保留」分开处理，并提供可回滚备份。
 - **边界**：被覆盖的规则文件中如含项目自定义补充，需要从备份手工合并；升级不会改动 `context/` 决策记录与业务文档；本改动对应技能 `v1.12.0`。
+
+## D-27：垃圾回收扩展旧构建、旧安装包、根目录测试产物与系统临时区
+- **结论**：
+  1. `orchestrate.ps1` 顶部新增 5 个 GC 配置：`$GcLegacyBuildPatterns`（默认 `@("dist-*", "build-*")`，支持通配符，不含通配符时目录自身作为候选）、`$GcKeepBuildPaths`（默认空，始终保留的当前构建路径）、`$GcReleaseDirPrefix`（默认 `release-v`，留空关闭）、`$GcTempWorkspaceDir`（默认空，留空关闭）、`$GcRootTestFilePatterns`（默认空，留空关闭）。
+  2. 旧构建与旧安装包回收：仅处理被 `.gitignore` 忽略、无 tracked 文件且超期的目录；旧安装包始终保留「版本号最高/最新修改 + `package.json` 的 `build.directories.output` + 前缀加当前版本号」；与 `$GcKeepBuildPaths` 存在父子包含关系的路径整项跳过，避免父目录（如 `backend\dist`）被缓存规则当作整目录回收。
+  3. 系统临时区：只处理 `$GcTempWorkspaceDir` 下超期且不含 `.git` 的旧目录，以及通过 `git worktree list --porcelain` 确认注册在该区内的本仓库 worktree；后者必须 `git status --porcelain` 干净且超期，删除走 `Remove-WorktreeSafely -Force` 与 `git worktree prune`；有改动或无法核验的外部沙盒进入 `[KEEP]`，含 `.git` 或目录联接的目录跳过。
+  4. 根目录测试产物只匹配仓库根目录（路径不含分隔符）的文件；所有新增目标统一按规范化全路径去重，加入目标前仍做 ignored 与无 tracked 校验。
+  5. 文档同步：`AGENTS.md`、`docs/WORKFLOW_REF.md` 配置表与回收规则表、`references/protocol-details.md` 与模板 `CURRENT.md` 同步。
+- **原因**：长期迭代项目会堆积旧构建目录、旧安装包、系统临时区旧沙盒会话与仓库根目录测试文件；直接扩大 `$GcCacheNames` 会扩大误删面。把项目特有的路径规则提升为顶部配置，并统一复用「ignored + 无 tracked + 超期」与保留白名单，可以在不牺牲安全边界的前提下回收数 GB 级冗余。
+- **边界**：模板默认只启用通用低风险项（`dist-*`、`build-*` 与 `release-v`）；`$GcTempWorkspaceDir` 与 `$GcRootTestFilePatterns` 默认空，由项目按需配置，`$GcTempWorkspaceDir` 若指向多项目共享目录会回收其中超期的非 Git 目录，文档要求只配置本项目专用临时区；`-UpgradeRules` 覆盖规则文件时会覆盖项目在顶部做的 GC 定制，需从备份手工合并；本改动对应技能 `v1.13.0`。

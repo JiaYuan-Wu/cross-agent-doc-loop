@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.12.0**（对应项目基线 v1.0.21）。变更记录见文末。
+**当前版本：v1.13.0**（对应项目基线 v1.0.22）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -61,7 +61,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 | “把 T01 合并进来 / 验收” | 运行 `orchestrate.ps1 collect T01`，通过后自动更新 `CURRENT.md` 版本并打 tag，再刷新 `context/CURRENT.md` 其余热状态 |
 | “我刚直接提交了文档/规范到 main” | 运行 `orchestrate.ps1 tag` 自动补写 `CURRENT.md` 版本号并打新 tag，禁止漏 tag 宣布完成 |
 | “T01 写崩了，重来” | 运行 `orchestrate.ps1 drop T01` 清理沙盒与分支后重新 `dispatch` |
-| “磁盘/临时文件占太多了 / 清一下垃圾” | 运行 `orchestrate.ps1 gc` 先看清单，确认后 `gc -Apply`；`sync`、`dispatch` 与 `collect` 收尾会自动回收 7 天前的日志、孤儿沙盒、缓存/测试报告与临时文件，`doctor` 发现可回收残留会打 `[WARN]` |
+| “磁盘/临时文件占太多了 / 清一下垃圾 / 清掉旧构建和旧安装包” | 运行 `orchestrate.ps1 gc` 先看清单，确认后 `gc -Apply`；`sync`、`dispatch` 与 `collect` 收尾会自动回收 7 天前的日志、孤儿沙盒、缓存/测试报告、临时文件、根目录测试产物、旧构建产物、旧安装包目录，以及按项目配置的系统临时区旧目录与旧外部沙盒；`doctor` 发现可回收残留会打 `[WARN]` |
 | “报错了 / 卡住了 / 门禁不让过” | 先读 `.ai/skills/diagnosing-flow/SKILL.md` 的拦截对照表，定位根因再动手 |
 | “修 bug 定位太慢 / 这条报错从哪来” | 按 `diagnosing-flow` 第 0 步：读报错栈顶行号 → 查 `docs/PROJECT_MAP.md` 与根因关键词 → 只在命中文件搜索 → 查最近任务回执 → 写稳定复现测试；`fix/*` 交付填 `repro_cmd` 与 `root_cause` |
 | “程序太重 / 依赖太大 / 文档太长” | 依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积；`doctor` 看 `AGENTS.md`、技能与脚本超预算 `[WARN]`；`collect` 看单任务改动 `[BUDGET]` 提醒 |
@@ -73,7 +73,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
    `参考资料落盘 (docs/references/ 与 INDEX.md)` → `GrillMe (01_INTENT.md)` → `开源调研与取舍 (03_RESEARCH.md 的 RC-xx)` → `契约冻结 (02_SPEC.md，freezing-spec)` → `拆卡与 dispatch` → `子会话在 feat/Txx-* 或 fix/Txx-* 隔离开发并填 HANDOVER (含 context_notes，严禁直接改 context/)` → `collect <Txx> 硬门禁合并归档 + 自动汇总用户文档分片 + 自动写入 CURRENT 版本并打 tag` → `主会话刷新 context/CURRENT.md 与 SESSION_LOG.md`。用户给出的 API 文档、字段说明、样例报文与外部链接，先存 `docs/references/` 并登记索引，再进入后续步骤。
 3. **2 文件以内小 Bug**：可跳过 `01_INTENT` / `03_RESEARCH` / `02_SPEC`，直接建极简 `Txx` 任务卡（`branch: fix/Txx-slug`，`research_id` 留空自动豁免）走 `dispatch` → `collect`，禁止绕过门禁。
 4. **非业务能力一律先调研**：工具类、协议、算法、集成、解析、调度、日志、鉴权等，换一家公司不需要重写的能力，禁止手搓。未落 `RC-xx` 结论前 `dispatch` 会物理拦截。
-5. **本地垃圾自动回收**：`sync`、`dispatch` 与 `collect` 收尾自动清理超过 7 天的日志与备份、孤儿与废弃沙盒、已合并且已归档的分支、被 `.gitignore` 忽略的缓存/测试报告/临时目录与临时文件（`tmp/`、`*.tmp`、`*.bak`、`*.log`、`.coverage`、`test-results/` 等）；活跃任务沙盒、未合并分支、`.workbuddy/`、`docs/`、`context/` 与 tracked 文件永不回收。`doctor` 发现可回收残留会打印 `[WARN]` 与可直接复制的命令；手动预览 `gc`，执行 `gc -Apply`，关闭当次自动回收用 `sync -NoGC` 或 `dispatch -NoGC`。
+5. **本地垃圾自动回收**：`sync`、`dispatch` 与 `collect` 收尾自动清理超过 7 天的日志与备份、孤儿与废弃沙盒、已合并且已归档的分支、被 `.gitignore` 忽略的缓存/测试报告/临时目录与临时文件，以及仓库根目录被忽略的旧测试产物、旧构建产物（`$GcLegacyBuildPatterns`，默认 `dist-*`、`build-*`）、旧安装包目录（`$GcReleaseDirPrefix`，默认 `release-v`，始终保留最高版本与 `package.json` 的 `build.directories.output`）；配置 `$GcTempWorkspaceDir` 后还会回收系统临时区超期旧目录与本仓库注册的干净旧 worktree。活跃任务沙盒、未合并分支、受保护路径、`$GcKeepBuildPaths` 配置的当前构建、有改动或无法核验的外部沙盒、含 `.git` 的其他仓库临时目录与所有 tracked 文件永不回收。`doctor` 发现可回收残留会打印 `[WARN]` 与可直接复制的命令；手动预览 `gc`，执行 `gc -Apply`，关闭当次自动回收用 `sync -NoGC` 或 `dispatch -NoGC`。
 
 ## 流程技能库（`.ai/skills/`，按需加载）
 
@@ -104,6 +104,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.13.0 | 2026-12-29 | 冗余清理能力扩展（参照电商总控工作台 GC 实践做通用化）：`orchestrate.ps1` 顶部新增 5 个配置：`$GcLegacyBuildPatterns` 回收超期旧构建目录（默认 `dist-*`、`build-*`，支持通配符，不含通配符时目录自身作为候选）、`$GcKeepBuildPaths` 始终保留当前构建路径（含父子包含保护，父目录不会被缓存规则整项回收）、`$GcReleaseDirPrefix` 回收旧安装包目录并始终保留最高版本/最新修改/`package.json` 的 `build.directories.output`/前缀加当前版本、`$GcTempWorkspaceDir` 回收系统临时区超期旧目录与本仓库注册的干净旧 worktree（脏或无法核验的进 `[KEEP]`，含 `.git` 的其他仓库目录跳过）、`$GcRootTestFilePatterns` 只回收仓库根目录被忽略的超期测试产物（子目录同名文件不动）；所有新目标仍须同时满足「被 `.gitignore` 忽略 + 无 tracked 文件 + 超期」，并做路径去重与目录联接跳过；`AGENTS.md`、`WORKFLOW_REF.md` 配置表与回收规则表、`references/protocol-details.md`、模板 `CURRENT.md` 与决策 D-27 同步；模板仍为 41 个文件，未新增技能或依赖 |
 | 1.12.0 | 2026-12-29 | 初始化脚本新增 `-UpgradeRules` 升级模式：默认模式仍只补齐缺失文件并保留已有规则；升级模式把已存在且与最新模板不一致的流程约束文件（`AGENTS.md`、多端入口指针、`.ai/` 下脚本/钩子/技能库、`docs/WORKFLOW_REF.md`）先按相对路径备份到 `.ai/logs/backup-<时间戳>/` 再覆盖，内容一致打印 `[LATEST]` 跳过；`context/` 与需求、契约、调研、项目地图、验收复盘、参考资料索引、用户文档等业务数据不覆盖，`.gitignore`、`.gitattributes`、两份共享文档仍走无损合并；`-Force` 仍为全量重置且优先；SKILL.md 同步升级说明与大白话指令 |
 | 1.11.0 | 2026-12-28 | 项目地图归档链接：`collect` 归档任务卡时把 `archive/<YYYY-MM>/<归档文件名>` 传给 `Update-ProjectMap`，模块登记表任务号单元格写成 `[`T01`](archive/<YYYY-MM>/<归档文件名>)` 相对链接并对路径分段做 URL 编码，归档文件缺失时退回纯文本任务号；任务号可直接点击打开 `docs/archive/` 下的归档任务卡；模板 `docs/PROJECT_MAP.md`、`docs/WORKFLOW_REF.md`、`docs/小白操作手册.md`、`references/protocol-details.md` 同步；未新增文件、技能或依赖，模板仍为 41 个文件 |
 | 1.10.0 | 2026-12-28 | 定位提速与轻量化护栏：`diagnosing-flow` 升 1.5 增实现层第 0 步缩小范围顺序；`verification-before-done` 升 1.6 增复现用例留存、可定位报错与 `repro_cmd`/`root_cause` 字段；`writing-task-cards` 升 1.5 增 XS 修复要求与轻量化边界；`research-open-source` 升 1.3 固化依赖选择顺序；`freezing-spec` 升 1.2 依赖清单增体积与传递依赖列；`collect` 增门禁 2.6 强制 `fix/*` 填复现命令与根因，归档时根因写入 `PROJECT_MAP.md` 与 `SESSION_LOG.md`；`doctor` 与 `collect` 增体量预算 `[WARN]`/`[BUDGET]` 提醒（不阻断）；`AGENTS.md`、`WORKFLOW_REF.md`、`02_SPEC.md` 模板与 `protocol-details.md` 同步 |
