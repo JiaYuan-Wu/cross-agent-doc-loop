@@ -3,7 +3,7 @@
 > 本文件纳入 Git 版本控制，**严格控制在 100 行以内**。任何 Agent 开始开发前必须先读本文件，结束主会话或归档任务时必须同步更新。
 > **上下文压缩或重启后的恢复入口**：本文件 + `context/SESSION_LOG.md` 最近 2 条 + 当前任务卡 `HANDOVER`；规则有分歧查 `context/DECISIONS.md`，命中阶段重读对应 `.ai/skills/*/SKILL.md` 全文。磁盘文档是唯一事实来源，禁止仅凭摘要动手。
 
-- **最后更新**：2026-12-28
+- **最后更新**：2026-12-29
 - **当前分支**：`main`
 - **当前版本 tag**：`v1.0.20`（版本号只认 main 主干，每次改动落 main 都必须递增）
 - **所处阶段**：阶段 0 完成；配套文档规范已先行落定，业务开发尚未启动
@@ -16,7 +16,7 @@
 - **新增证据采集脚本** `.ai/scripts/research-probe.ps1`：一次拉取多个仓库的 Star、License、最近提交与归档状态，直接输出可粘贴的横排对比表。已解决本地代理返回 403 的问题，策略为「先绕过代理直连，失败回退系统代理」。
 - `doctor` 扩为 9 项，新增技能库索引与元数据一致性检查，以及 `context/CURRENT.md` 版本号必须等于主干最高 `vX.Y.Z` tag 的检查（尚无 tag 时跳过第 9 项）。
 - **上下文压缩恢复规程已写入规范**：`AGENTS.md` 角色 A 唤醒第 1 步与角色 B 状态声明均要求压缩或重启后重读 `CURRENT.md`、`SESSION_LOG.md` 最近 2 条、任务卡 `HANDOVER` 与命中的 `SKILL.md` 全文，禁止仅凭摘要动手。
-- **项目骨架已回灌 loop 技能**：`templates/` 与本项目同源，新项目跑一次 `init-project.ps1` 即得同一套骨架（当前 41 文件，含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/`）；技能现为 `v1.11.0`。
+- **项目骨架已回灌 loop 技能**：`templates/` 与本项目同源，新项目跑一次 `init-project.ps1` 即得同一套骨架（当前 41 文件，含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/`）；存量项目加 `-UpgradeRules` 可备份旧规则后升级关键约束文件；技能现为 `v1.12.0`。
 - **本地垃圾自动回收已就绪**：`sync`、`dispatch` 与 `collect` 收尾自动按 7 天保留期清理超期日志/备份、孤儿与废弃沙盒、已合并且已归档分支、被 `.gitignore` 忽略的缓存/测试报告/临时目录与临时文件（`dist`、`build`、`coverage`、`htmlcov`、`test-results`、`tmp`、`*.tmp`、`*.bak`、`*.log`、`.coverage` 等）；活跃任务沙盒、未合并分支、`.workbuddy/`、`docs/`、`context/` 与 tracked 文件永不回收。`gc` 预览，`gc -Apply` 立即执行，`sync -NoGC` 关闭当次自动回收；`doctor` 发现可回收残留会打印 `[WARN]` 与清理命令。
 - **流程闭环加固（D-16）**：① `collect` 在合并提交内同步写入 `CURRENT.md` 新版本号并打同号 tag，tag 失败即阻断收尾；新增 `orchestrate.ps1 tag` 供主会话直接提交后补写版本并打 tag，消除版本互锁；② `dispatch` 新增任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、`verify_cmd` 非空）、契约门禁（非 `fix/*` 要求 `02_SPEC.md` 无「待填写」且三节有内容）、依赖归档门禁，成环直接 `BLOCKED`；③ `02_SPEC.md` 模板去掉重复调研段，改为依赖与许可清单；④ 主会话收尾读取并清空 `.ai/logs/skill-gap.log`。
 - **模板端到端实测完成**：临时仓库实测 `init-project.ps1` 部署 40 文件 + `doctor` 9 项 PASS；`collect` 全流程（白名单/验收/归档/解锁/更新 CURRENT/打 tag/清沙盒）通过；`tag` 命令两条路径与幂等通过；`fix/*` 豁免契约与调研门禁通过；临时目录已清理。
@@ -31,6 +31,7 @@
 - **定位提速与轻量化护栏（D-25）**：① `diagnosing-flow` 升 1.5，实现层 bug 增第 0 步「先缩小范围」（报错栈顶行号、查 `PROJECT_MAP.md`、只在命中文件搜索约 40 行、查最近提交与回执，再进四阶段）；② `HANDOVER` 新增 `repro_cmd` 与 `root_cause`，`collect` 新增门禁 2.6 强制 `fix/*` 填写，归档时根因写入 `PROJECT_MAP.md` 摘要与 `SESSION_LOG.md`；③ `verification-before-done` 升 1.6 增回归用例留存与可定位报错要求；④ `research-open-source` 升 1.3、`freezing-spec` 升 1.2、`writing-task-cards` 升 1.5 固化依赖选择顺序（原生 > 标准库 > 小型库 > 重型框架）、体积与传递依赖登记、修 Bug 不新增依赖；⑤ `doctor` 对 `AGENTS.md`（>200 行）、单个 `SKILL.md`（>150 行）、`orchestrate.ps1`（>2500 行）打印 `[WARN]`，`collect` 对单任务改动超 8 文件或 400 行打印 `[BUDGET]`，均不阻断且不改 9 项计数；未新增文件与技能，模板保持 41 文件。上游技能升 `v1.10.0`。
 
 - **项目地图归档链接（D-26）**：`collect` 归档任务卡时把 `archive/<YYYY-MM>/<归档文件名>` 传给 `Update-ProjectMap`，模块登记表任务号单元格写成 `[`T01`](archive/<YYYY-MM>/<归档文件名>)` 相对链接，路径分段自动 URL 编码并额外编码括号；归档文件缺失时退回纯文本任务号。模板与项目 `docs/PROJECT_MAP.md`、`WORKFLOW_REF.md`、`docs/小白操作手册.md`、`references/protocol-details.md`、`README.md` 同步，上游技能升 `v1.11.0`。
+- **存量项目规则升级模式（D-27）**：`init-project.ps1` 新增 `-UpgradeRules` 开关，把已存在且与最新模板不一致的流程约束文件（`AGENTS.md`、多端入口指针、`.ai/` 下脚本/钩子/技能库、`docs/WORKFLOW_REF.md`）先按相对路径备份到 `.ai/logs/backup-<时间戳>/` 再覆盖，内容一致打印 `[LATEST]` 跳过；`context/` 与需求、契约、调研、项目地图、验收复盘、参考资料索引、已有用户文档不覆盖；`.gitignore`、`.gitattributes`、两份共享文档仍走无损合并；`-Force` 保持全量重置且优先。上游技能升 `v1.12.0`。
 
 ## 2. 当前存在的问题与待办
 - **真实业务全流程未跑**：`dispatch` 与 `collect` 的门禁已用临时任务卡双向实测（候选不足拦截退出码 1、三候选放行退出码 0，沙盒与分支已清理），仍未用真实业务任务跑通端到端。
@@ -40,6 +41,7 @@
 - **参考资料落盘靠会话遵守**：`doctor` 只校验 `docs/references/INDEX.md` 存在与索引表头，不校验每份资料是否完整、准确或已全部登记。
 - **定位留痕与体量提醒的边界**：`fix/*` 的 `repro_cmd`、`root_cause` 只校验非空，根因实质正确性由主会话收尾抽查；`[WARN]` 与 `[BUDGET]` 只提醒不阻断，阈值在 `orchestrate.ps1` 顶部 `$Budget*` 变量调整。
 - **项目地图归档链接边界**：只对之后新归档的任务行生成链接，历史行保持纯文本任务号；归档文件被手工删除时链接失效；普通文件名与带空格括号文件名的 URL 编码链接均已在临时仓库实测通过。
+- **规则升级边界**：`-UpgradeRules` 只覆盖流程约束文件并先备份到 `.ai/logs/backup-*`（7 天后由 `gc` 回收）；规则文件里若有项目自定义补充，需从备份手工合并；`context/` 与业务文档不会自动升级。
 - **过期清理边界**：只回收被 `.gitignore` 忽略、未被 Git 跟踪且超期的文件，目录按内部最新文件时间判断；`doctor` 只提醒不阻断，保留期默认 7 天（`$GcRetentionDays`）。
 
 ## 3. 需要用户提供 / 决策什么
@@ -57,7 +59,8 @@
 - **多会话并行规范**：`100%`（AGENTS.md 第四节 + 脚本三项机制）
 - **流程技能库与接力契约**：`100%`（6 个技能 + 索引 + S1 到 S5 串联 + S0 诊断技能）
 - **开源调研阶段与结构门禁**：`100%`（模板、RC-01、候选数量校验、采集脚本、doctor 第 7 至第 9 项）
-- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能现为 `v1.11.0`，新项目 41 文件部署实测 + 全链路冒烟通过）
+- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能现为 `v1.12.0`，新项目 41 文件部署实测 + 全链路冒烟通过）
+- **存量项目规则升级模式**：`100%`（`-UpgradeRules` 备份后覆盖关键规则文件、业务数据保留、重复执行幂等，已临时仓库实测）
 - **版本闭环与派发门禁**：`100%`（`collect` 同提交写版本并打 tag、`tag` 命令、配置/契约/依赖门禁，均已临时仓库实测）
 - **抗压缩与热状态一致性**：`100%`（压缩恢复规程写入 `AGENTS.md`；doctor 第 9 项校验 `CURRENT.md`、`README.md` 版本号与主干最高 tag 一致，正反与无 tag 跳过实测）
 - **垃圾回收与磁盘治理**：`100%`（`gc` 预览/执行 + `sync`/`dispatch`/`collect` 自动回收 + `doctor` 残留 `[WARN]` + 活跃资源与未合并分支保护；覆盖 31 类缓存/临时目录与 15 类临时文件，联接/符号链接拒绝穿越；已在临时仓库实测旧残留清理、新文件保留、tracked 与受保护路径保留、联接目录 `[KEEP]` 且外部目录完好）

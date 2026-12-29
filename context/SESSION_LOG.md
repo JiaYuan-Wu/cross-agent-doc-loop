@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-29 | Agent: WorkBuddy | 初始化脚本新增流程规则升级模式（-UpgradeRules）
+- **改动摘要**：① 模板优先：`scripts/init-project.ps1` 新增 `-UpgradeRules` 开关，对已存在且与最新模板不一致的流程约束文件（`AGENTS.md`、多端入口指针、`.ai/` 下脚本/钩子/技能库、`docs/WORKFLOW_REF.md`）先按相对路径备份到 `.ai/logs/backup-<时间戳>/` 再覆盖，内容一致打印 `[LATEST]` 跳过；`context/` 与需求、契约、调研、项目地图、验收复盘、参考资料索引、已有用户文档不覆盖，`.gitignore`、`.gitattributes` 与两份共享文档继续走无损合并，`-Force` 保持全量重置且优先；② 文档同步：上游 `SKILL.md` 新增升级命令、脚本行为说明与大白话指令，模板决策追加 D-26；项目 `README.md` 与 `docs/小白操作手册.md` 补充新项目与老项目两种用法；项目决策追加 D-27；上游技能升 `v1.12.0`；③ 技能副本整体重建并脱敏 `SKILL.md`。
+- **验证结果**：临时仓库端到端实测通过：① 初始化 41 文件，默认模式重跑保留被篡改的旧规则；② 加 `-UpgradeRules` 后 5 个被修改的规则文件恢复为最新模板，`AGENTS.md`、`CLAUDE.md`、`orchestrate.ps1`、`grillme/SKILL.md`、`WORKFLOW_REF.md` 哈希与模板一致，脚本 BOM 保留；备份目录包含 5 份旧文件且内容含旧标记；`PROJECT_MAP.md`、`context/CURRENT.md`、`docs/references/INDEX.md` 与 `.gitignore` 自定义行均保留；`doctor` 9 项 PASS；③ 第二次执行 `-UpgradeRules` 退出码 0，输出 23 个 `[LATEST]`、0 个 `[UPGRADE]`，备份目录数量不变；④ 临时项目、测试脚本与日志已清理。
+- **遗留 / 下一步**：被覆盖的规则文件中若含项目自定义补充需从备份手工合并；备份目录会被 `gc` 按 7 天保留期回收，长期保留需手工转存；真实业务端到端流程仍未跑。
+
 ## 2026-12-28 | Agent: WorkBuddy | 项目地图任务号写入归档链接（一键回看归档任务卡）
 - **改动摘要**：① 模板优先：`orchestrate.ps1` 的 `Update-ProjectMap` 新增 `$ArchiveRelPath` 参数，`collect` 归档任务卡时把 `archive/<YYYY-MM>/<归档文件名>` 传入，模块登记表任务号单元格输出 `[`T01`](archive/<YYYY-MM>/<文件名>)` 相对链接；路径分段用 `EscapeDataString` 做 URL 编码并额外编码括号，归档文件未写出时退回纯文本任务号；② 模板与说明：`templates/docs/PROJECT_MAP.md`、`WORKFLOW_REF.md`、`docs/小白操作手册.md`、`references/protocol-details.md` 同步，模板决策追加 D-25；③ 项目同步：`.ai/scripts/orchestrate.ps1`、`docs/PROJECT_MAP.md`、`docs/WORKFLOW_REF.md`、`docs/小白操作手册.md`、`README.md` 更新，项目决策追加 D-26；④ 技能副本整体重建并脱敏 `SKILL.md`，上游技能升 `v1.11.0`。
 - **验证结果**：临时仓库端到端实测通过：① `init-project.ps1` 部署 41 文件 + `doctor` 9 项 PASS；② `fix/T01-demo` 任务 `dispatch` 与 `collect` 后，项目地图生成 `[`T01`](archive/2026-12/T01-demo.md)`，目标文件存在、状态为 `ARCHIVED` 且含根因；③ 把任务卡换成带空格与括号的 `T01-demo (1).md` 重跑，链接生成为 `archive/2026-12/T01-demo%20%281%29.md`，解码后的归档文件存在且内容正确；④ 临时仓库、沙盒与测试脚本已清理。

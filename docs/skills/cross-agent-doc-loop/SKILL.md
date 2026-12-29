@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.11.0**（对应项目基线 v1.0.20）。变更记录见文末。
+**当前版本：v1.12.0**（对应项目基线 v1.0.21）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -25,10 +25,18 @@ description: >-
 
 ## 快速初始化新项目 / 改造现有项目
 
-运行打包在 [init-project.ps1](./scripts/init-project.ps1) 的初始化脚本，将 [templates/](./templates) 部署到目标目录（老项目的 `.gitignore` 与 `.gitattributes` 会自动增量补齐必需条目；`-Force` 覆盖 `context/` 或 `docs/` 前会自动备份至 `.ai/logs/`）：
+运行打包在 [init-project.ps1](./scripts/init-project.ps1) 的初始化脚本，将 [templates/](./templates) 部署到目标目录。默认模式只补齐缺失文件，已有的规则文件不改动；`.gitignore` 与 `.gitattributes` 自动增量补齐必需条目，`README.md` 与 `docs/小白操作手册.md` 缺少自动汇总标记时无损追加。
+
+新项目或空目录：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agents\skills\cross-agent-doc-loop\scripts\init-project.ps1" -TargetDir "<目标项目绝对路径>"
+```
+
+存量项目升级到最新流程规则（覆盖前自动备份）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agents\skills\cross-agent-doc-loop\scripts\init-project.ps1" -TargetDir "<目标项目绝对路径>" -UpgradeRules
 ```
 
 脚本会自动完成：
@@ -36,12 +44,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 2. 部署或增量融合 `AGENTS.md`、多端入口指针（`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`）、`README.md`、`docs/小白操作手册.md`、`context/`、`docs/`（含 `WORKFLOW_REF.md`、`03_RESEARCH.md`、`04_REVIEW.md`、`references/INDEX.md` 参考资料索引与空的 `docs/user-docs/` 分片目录）、`.ai/`（引擎 + 钩子 + 技能库 + 调研采集器）、`.gitignore` 与 `.gitattributes`。
 3. 保证 `.ai/scripts/*.ps1` 为 **UTF-8 with BOM**，`.ai/hooks/pre-commit` 为 **纯 LF**，并校验技能库 6 个技能与索引齐全。
 4. 自动填入目标项目路径与当天日期到 `context/` 与 `docs/03_RESEARCH.md`，并运行 `doctor` 体检与 `sync` 看板刷新。
+5. `-UpgradeRules` 升级模式：只处理已存在且与最新模板不一致的流程约束文件（`AGENTS.md`、多端入口指针、`.ai/` 下的脚本/钩子/技能库、`docs/WORKFLOW_REF.md`），先按相对路径备份到 `.ai/logs/backup-<时间戳>/` 再覆盖；内容相同的文件打印 `[LATEST]` 跳过；`context/`、`docs/01_INTENT.md`、`docs/02_SPEC.md`、`docs/03_RESEARCH.md`、`docs/PROJECT_MAP.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与已有用户文档不覆盖；同时传 `-Force` 时按 `-Force` 全量重置处理，优先级高于升级模式。
 
 ## 用户大白话指令 → AI 自动对应动作（小白速查）
 
 | 用户常说的口语 | AI 应自动执行的动作 |
 | :--- | :--- |
 | “用这套架构初始化当前/某个项目” | 运行 `init-project.ps1 -TargetDir <路径>` 并协助首次提交 |
+| “把已有项目升级到最新流程规则” | 运行 `init-project.ps1 -TargetDir <路径> -UpgradeRules`，先备份旧规则到 `.ai/logs/backup-*` 再覆盖关键规则文件，业务文档与 `context/` 保持不动 |
 | “看看现在做到哪了 / 我刚换了个 AI 工具” | 运行 `orchestrate.ps1 sync`，先读 `context/CURRENT.md` 再读 `STATE.md`，按 5 段式汇报 |
 | “检查一下配置/钩子/技能库有没有问题” | 运行 `orchestrate.ps1 doctor` 输出 9 项体检结果 |
 | “我要做一个新功能……” | 先读 `.ai/skills/grillme/SKILL.md`，拷问后写 `docs/01_INTENT.md`；用户给出的 API 文档等参考资料先存到 `docs/references/` 并登记 `INDEX.md` |
@@ -94,6 +104,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.12.0 | 2026-12-29 | 初始化脚本新增 `-UpgradeRules` 升级模式：默认模式仍只补齐缺失文件并保留已有规则；升级模式把已存在且与最新模板不一致的流程约束文件（`AGENTS.md`、多端入口指针、`.ai/` 下脚本/钩子/技能库、`docs/WORKFLOW_REF.md`）先按相对路径备份到 `.ai/logs/backup-<时间戳>/` 再覆盖，内容一致打印 `[LATEST]` 跳过；`context/` 与需求、契约、调研、项目地图、验收复盘、参考资料索引、用户文档等业务数据不覆盖，`.gitignore`、`.gitattributes`、两份共享文档仍走无损合并；`-Force` 仍为全量重置且优先；SKILL.md 同步升级说明与大白话指令 |
 | 1.11.0 | 2026-12-28 | 项目地图归档链接：`collect` 归档任务卡时把 `archive/<YYYY-MM>/<归档文件名>` 传给 `Update-ProjectMap`，模块登记表任务号单元格写成 `[`T01`](archive/<YYYY-MM>/<归档文件名>)` 相对链接并对路径分段做 URL 编码，归档文件缺失时退回纯文本任务号；任务号可直接点击打开 `docs/archive/` 下的归档任务卡；模板 `docs/PROJECT_MAP.md`、`docs/WORKFLOW_REF.md`、`docs/小白操作手册.md`、`references/protocol-details.md` 同步；未新增文件、技能或依赖，模板仍为 41 个文件 |
 | 1.10.0 | 2026-12-28 | 定位提速与轻量化护栏：`diagnosing-flow` 升 1.5 增实现层第 0 步缩小范围顺序；`verification-before-done` 升 1.6 增复现用例留存、可定位报错与 `repro_cmd`/`root_cause` 字段；`writing-task-cards` 升 1.5 增 XS 修复要求与轻量化边界；`research-open-source` 升 1.3 固化依赖选择顺序；`freezing-spec` 升 1.2 依赖清单增体积与传递依赖列；`collect` 增门禁 2.6 强制 `fix/*` 填复现命令与根因，归档时根因写入 `PROJECT_MAP.md` 与 `SESSION_LOG.md`；`doctor` 与 `collect` 增体量预算 `[WARN]`/`[BUDGET]` 提醒（不阻断）；`AGENTS.md`、`WORKFLOW_REF.md`、`02_SPEC.md` 模板与 `protocol-details.md` 同步 |
 | 1.9.0 | 2026-12-28 | 开发测试过期文件清理增强：`$GcCacheNames` 扩到 31 项（新增测试报告、覆盖率、前端缓存与 `tmp`/`temp` 等临时目录），新增 `$GcFilePatterns` 15 个临时文件通配符（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage` 等）与 `$GcProtectedRelPaths` 受保护路径（`.workbuddy`、`docs`、`context` 等）；`dispatch` 末尾新增自动回收，`doctor` 发现可回收残留时输出 `[WARN]` 与 `gc -Apply` 命令（仍为 9 项）；目录残留按内部最新修改时间判定过期，删除前检查目录联接与符号链接；模板 `.gitignore` 与 `init-project.ps1` 增量补齐常见开发测试临时产物忽略规则；`AGENTS.md`、`WORKFLOW_REF.md`、`README.md`、`docs/小白操作手册.md` 同步 |

@@ -163,3 +163,11 @@
   2. 模板 `docs/PROJECT_MAP.md`、`docs/WORKFLOW_REF.md`、`docs/小白操作手册.md`、`references/protocol-details.md` 同步说明；归档文件位置仍在 `docs/archive/<YYYY-MM>/`，链接为相对 `docs/` 的路径，在 GitHub 与本地 Markdown 预览中均可点击。
 - **原因**：项目地图原本只显示任务号文本，查看归档回执需要手工到 `docs/archive/` 按月查找；任务号改为相对链接后可直接点开归档任务卡，排障与复盘更方便。
 - **边界**：仅对之后新归档的任务生效，历史行保持原样；任务号链接依赖归档文件存在，文件被手工删除时链接失效；不改变归档路径、目录结构与 9 项体检；本次未新增文件、未新增技能、未引入第三方依赖，模板文件数保持 41 个；本改动对应技能 `v1.11.0`。
+
+## D-26：初始化脚本新增流程规则升级模式（`-UpgradeRules`）
+- **结论**：
+  1. `scripts/init-project.ps1` 新增 `-UpgradeRules` 开关：对已存在且与最新模板内容不一致的流程约束文件（`AGENTS.md`、多端入口指针、`.ai/` 下脚本/钩子/技能库、`docs/WORKFLOW_REF.md`）先按相对路径备份到 `.ai/logs/backup-<时间戳>/` 再覆盖；内容一致的打印 `[LATEST]` 跳过；`-Force` 仍为全量重置且优先。
+  2. 升级不覆盖业务与用户数据：`context/`、`docs/01_INTENT.md`、`docs/02_SPEC.md`、`docs/03_RESEARCH.md`、`docs/PROJECT_MAP.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md`、两份共享文档与已有用户文档保持原样；`.gitignore`、`.gitattributes` 继续无损增量补齐；缺失文件仍自动补齐。
+  3. 备份位于 `.ai/logs/` 下，已被 `.gitignore` 忽略并由 `gc` 按 7 天保留期回收；需要长期保存时手工转存。
+- **原因**：默认模式会跳过已存在的规则文件，存量项目无法获得后续新增的红线与门禁；全量覆盖又可能丢项目定制规则。升级模式把「规则统一」与「业务数据保留」分开处理，并提供可回滚备份。
+- **边界**：被覆盖的规则文件中如含项目自定义补充，需要从备份手工合并；升级不会改动 `context/` 决策记录与业务文档；本改动对应技能 `v1.12.0`。

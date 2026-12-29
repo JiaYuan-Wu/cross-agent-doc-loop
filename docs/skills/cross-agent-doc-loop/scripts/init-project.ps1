@@ -1,15 +1,23 @@
 ﻿<#
 .SYNOPSIS
     一键将 Cross-Agent Doc Loop (V3 + context/) 骨架部署到新项目或现有项目。
+.DESCRIPTION
+    默认模式：只补齐缺失文件，已有的规则文件不改动，.gitignore / .gitattributes / README.md / docs/小白操作手册.md 做无损增量合并。
+    -UpgradeRules：升级模式。把已存在且与最新模板不一致的流程约束文件（AGENTS.md、多端入口指针、.ai/ 下脚本/钩子/技能库、docs/WORKFLOW_REF.md）先备份到 .ai/logs/backup-* 再覆盖，业务文档与 context/ 保持不动。
+    -Force：全量重置。覆盖所有模板文件（context/ 与 docs/ 覆盖前备份），优先级高于 -UpgradeRules。
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\init-project.ps1 -TargetDir "F:\workspace\my-app"
+.EXAMPLE
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\init-project.ps1 -TargetDir "F:\workspace\my-app" -UpgradeRules
 #>
 
 param(
     [Parameter(Mandatory = $true)]
     [string]$TargetDir,
 
-    [switch]$Force
+    [switch]$Force,
+
+    [switch]$UpgradeRules
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,6 +66,25 @@ function Merge-UserDocBlock {
     return $true
 }
 
+function Test-UpgradeRuleFile {
+    param([string]$RelPath)
+    $p = ($RelPath -replace '\\', '/').TrimStart('/')
+    if ($p -eq "AGENTS.md") { return $true }
+    if ($p -match '^(CLAUDE|GEMINI|WORKBUDDY|CODEBUDDY|QWEN)\.md$') { return $true }
+    if ($p -eq "opencode.json") { return $true }
+    if ($p -match '^\.(cursor|trae|lingma|comate|dsh)/rules/') { return $true }
+    if ($p -match '^\.ai/(scripts|hooks|skills)/') { return $true }
+    if ($p -eq "docs/WORKFLOW_REF.md") { return $true }
+    return $false
+}
+
+function Test-FileContentEqual {
+    param([string]$PathA, [string]$PathB)
+    $hashA = (Get-FileHash -LiteralPath $PathA -Algorithm SHA256).Hash
+    $hashB = (Get-FileHash -LiteralPath $PathB -Algorithm SHA256).Hash
+    return ($hashA -eq $hashB)
+}
+
 Write-Host "`n[1/5] 检查并初始化 Git 仓库: $TargetPath" -ForegroundColor Cyan
 if (-not (Test-Path (Join-Path $TargetPath ".git"))) {
     git -C $TargetPath init -b main | Out-Null
@@ -73,6 +100,7 @@ if (-not (Test-Path (Join-Path $TargetPath ".git"))) {
 Write-Host "`n[2/5] 部署模板骨架与增量融合配置 (Force=$Force)..." -ForegroundColor Cyan
 $copied = 0
 $skipped = 0
+$upgraded = 0
 $backupDir = $null
 
 Get-ChildItem -Path $TemplatesDir -Recurse -Force -File | ForEach-Object {
@@ -113,6 +141,23 @@ Get-ChildItem -Path $TemplatesDir -Recurse -Force -File | ForEach-Object {
             $skipped++
             return
         }
+        if ($UpgradeRules -and (Test-UpgradeRuleFile -RelPath $rel)) {
+            if (Test-FileContentEqual -PathA $_.FullName -PathB $dst) {
+                Write-Host "  [LATEST] 已是最新: $rel" -ForegroundColor DarkCyan
+                $skipped++
+                return
+            }
+            if (-not $backupDir) {
+                $backupDir = Join-Path $TargetPath (".ai\logs\backup-" + (Get-Date -Format "yyyyMMddHHmmss"))
+            }
+            $bkPath = Join-Path $backupDir $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path $bkPath -Parent) | Out-Null
+            Copy-Item -LiteralPath $dst -Destination $bkPath -Force
+            Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
+            Write-Host "  [UPGRADE] 已更新规则文件（旧版已备份）: $rel" -ForegroundColor Cyan
+            $upgraded++
+            return
+        }
         Write-Host "  [SKIP] 已存在: $rel" -ForegroundColor Yellow
         $skipped++
         return
@@ -138,9 +183,12 @@ Get-ChildItem -Path $TemplatesDir -Recurse -Force -File | ForEach-Object {
     }
     $copied++
 }
-Write-Host "  [OK] 已写入 $copied 个文件，跳过 $skipped 个已存在文件。" -ForegroundColor Green
+Write-Host "  [OK] 已写入 $copied 个文件，跳过 $skipped 个已存在文件，升级 $upgraded 个规则文件。" -ForegroundColor Green
+if ($UpgradeRules -and $upgraded -eq 0) {
+    Write-Host "  [OK] 升级模式未发现需要更新的规则文件，现有规则已是最新。" -ForegroundColor DarkCyan
+}
 if ($backupDir) {
-    Write-Host "  [BACKUP] 已将 -Force 覆盖前的 context/docs 文件备份至: $backupDir" -ForegroundColor Yellow
+    Write-Host "  [BACKUP] 已将覆盖前的旧文件备份至: $backupDir" -ForegroundColor Yellow
 }
 
 Write-Host "`n[3/5] 配置 Git 本地钩子路径 (.ai/hooks)..." -ForegroundColor Cyan

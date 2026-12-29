@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.20`（项目骨架），技能包版本：`v1.11.0`。
+当前版本：`v1.0.20`（项目骨架），技能包版本：`v1.12.0`。
 
 ## 已具备的能力
 
@@ -26,7 +26,7 @@
 | 开发测试过期文件清理 | `orchestrate.ps1 gc` 与自动触发 | 回收超过 7 天的日志/备份、孤儿与废弃沙盒、已合并且已归档分支，以及被 `.gitignore` 忽略且超期的缓存/测试报告/临时目录（`dist`、`build`、`coverage`、`htmlcov`、`test-results`、`playwright-report`、`.cache`、`tmp`、`temp` 等）与临时文件（`*.tmp`、`*.bak`、`*.orig`、`*.log`、`*.tsbuildinfo`、`.coverage` 等）；`sync`、`dispatch` 与 `collect` 收尾自动执行，`gc` 可先预览后 `-Apply`，删除目录前拒绝穿过目录联接与符号链接 |
 | 外部参考资料落盘 | `docs/references/` 与 `docs/references/INDEX.md` | 用户给的 API 文档、字段说明、样例报文与外部链接统一存进 `docs/references/`，一份资料一个文件并在 `INDEX.md` 登记来源与日期；主会话先落盘再进入需求流程，各阶段按需查阅，子会话缺资料设 `BLOCKED`，禁止猜接口 |
 | 用户文档分片与自动汇总 | `docs/user-docs/` 与两份共享文档的自动标记区块 | 用户可见改动写任务专属分片，任务卡 `user_doc` 填分片路径；`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 并同提交落 `main`，共享文档不写进白名单，并行任务不再互相冲突 |
-| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 41 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/` 分片目录） |
+| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 41 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/` 分片目录）；存量项目加 `-UpgradeRules` 可先备份旧规则到 `.ai/logs/backup-*` 再升级 `AGENTS.md`、入口指针、`.ai/` 与 `docs/WORKFLOW_REF.md` 等流程约束文件，业务文档与 `context/` 保持不动 |
 
 ## 3 步快速上手
 
@@ -50,11 +50,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 **第 3 步：用内置技能包给另一个项目部署同一套骨架**
 
+新项目或空目录：
+
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agent-doc-loop\scripts\init-project.ps1 -TargetDir "D:\my-project"
 ```
 
-把 `D:\my-project` 换成你的项目绝对路径。目录不存在会自动创建；目标已有 Git 仓库时增量补齐；覆盖 `context/` 或 `docs/` 前自动备份到 `.ai/logs/`。
+已有项目升级到最新流程规则：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agent-doc-loop\scripts\init-project.ps1 -TargetDir "D:\my-project" -UpgradeRules
+```
+
+把 `D:\my-project` 换成你的项目绝对路径。目录不存在会自动创建；默认模式只补齐缺失文件，已有规则文件不改动；`-UpgradeRules` 只覆盖 `AGENTS.md`、入口指针、`.ai/` 下脚本/钩子/技能库与 `docs/WORKFLOW_REF.md` 等流程约束文件，覆盖前先备份到 `.ai/logs/backup-*`，业务文档与 `context/` 保留；`-Force` 为全量重置，覆盖 `context/` 或 `docs/` 前自动备份。
 
 ## 已实现的功能
 
