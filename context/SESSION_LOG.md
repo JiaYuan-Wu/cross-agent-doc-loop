@@ -2,6 +2,11 @@
 
 > 按时间倒序记录。每次有效开发、排障或 `collect` 归档收尾时追加一条，确保任何新打开的 Agent 都能快速回溯脉络。
 
+## 2026-12-31 | Agent: WorkBuddy | 修复 Update-SessionLog 反引号转义缺陷（verify_cmd 控制字符）
+- **改动摘要**：① 根因：`templates/.ai/scripts/orchestrate.ps1` 的 `Update-SessionLog` 在双引号 here-string 里把行内代码 `verify_cmd` 写成单反引号，PowerShell 把反引号加 `v` 当转义符输出垂直制表符（0x0B），每次 `collect` 后 `context/SESSION_LOG.md` 的「验证结果」行都被写坏需手工修正；② 修复：改为双反引号转义（与同行的 `main` 写法一致），并扫描脚本全部双引号 here-string 确认仅此一处；③ 同步：上游 `SKILL.md` 升 `v1.15.1`（对应项目 `v1.0.25`）、模板决策追加 D-30，项目 `.ai/scripts/orchestrate.ps1`、`docs/skills/` 副本（重建并脱敏）、`README.md`、`context/CURRENT.md` 更新，项目决策追加 D-31。
+- **验证结果**：临时仓库端到端实测 8 项断言全过：`collect T01` 成功；`context/SESSION_LOG.md` 控制字符计数 0；行内 `verify_cmd` 与 `main` 反引号完整；无垂直制表符（0x0B）；`doctor` 9 项 PASS；脚本 UTF-8 BOM 与语法校验 0 错误；测试目录与脚本已清理。
+- **遗留 / 下一步**：历史已手工修正的日志行不自动重写；旧项目日志若仍残留控制字符手工替换该行即可，新 `collect` 不再复现。
+
 ## 2026-12-31 | Agent: WorkBuddy | 吸收 ponytail 编码节俭与审查纪律（四要素 review_notes、SHORTCUT 技术债台账）
 - **改动摘要**：① 模板优先：`AGENTS.md` 编码底线标题补入 ponytail，第 2 条补「对方案偷懒，对阅读不偷懒」（先读清调用链再动手、汇报写明跳过项与风险、有意简化写 `SHORTCUT: <简化内容> | 代价: <风险或限制> | 替换时机: <何时必须改>` 注释），第七节复盘用 `git grep -n "SHORTCUT:"` 登记技术债；`verification-before-done` 升 1.7（核心原则补「少写代码不等于少读代码」；第 4 步 `review_notes` 四要素；被拒发现连理由传给下一轮审查；代码质量核对 `SHORTCUT` 注释）；`writing-task-cards` 升 1.6（`review_required` 说明补四要素）；`docs/04_REVIEW.md` 新增第五节技术债台账；`INDEX.md` 升 1.9；`docs/WORKFLOW_REF.md` 与 `references/protocol-details.md` 同步；模板决策 D-29；② 脚本：`collect` 门禁 2.5 对 `review_notes` 缺四要素标签打印 `[WARN]` 不阻断，`dispatch` 审查提示补四要素写法；③ 文档同步：上游 `SKILL.md` 升 `v1.15.0`（对应项目 `v1.0.24`），项目 `README.md`、`docs/小白操作手册.md`、`AGENTS.md`、`docs/WORKFLOW_REF.md`、`docs/04_REVIEW.md`、`.ai/skills/` 三文件、`docs/skills/` 副本（重建并脱敏）更新，项目决策追加 D-30。
 - **验证结果**：临时仓库端到端实测：① 初始化 41 文件 + `doctor` 9 项 PASS；② `review_required: true` 任务 `review_notes` 仅写「已审查」时 `collect` 合并成功并打印 `[WARN] 任务 T01 的 review_notes 缺少四要素中的: 做什么、哪里错、怎么修、不修会怎样`；③ `review_notes` 按四要素书写时不打印该 `[WARN]`；④ `dispatch` 派发口令包含四要素提示；⑤ 两个脚本 UTF-8 BOM 与语法 0 错误；项目 `doctor` 9 项 PASS；测试目录与脚本已清理。

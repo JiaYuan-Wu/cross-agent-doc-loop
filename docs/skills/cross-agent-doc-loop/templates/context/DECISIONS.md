@@ -198,3 +198,8 @@
   4. 文档同步：`docs/WORKFLOW_REF.md`、`references/protocol-details.md`、`.ai/skills/INDEX.md`（升 1.9）、`SKILL.md`（升 `v1.15.0`，对应项目 `v1.0.24`）；模板仍为 41 个文件，未新增技能或依赖。
 - **原因**：ponytail 的「减法阶梯」与本项目编码底线「简洁第一」一致，但它的编排能力无法替代本流程；真正可补的是三点纪律：审查意见说清「做什么 / 哪里错 / 怎么修 / 不修会怎样」、被拒发现连理由传给下一轮审查、有意简化用注释留痕并汇总成技术债台账。缺少这些，审查记录会退化成「已审查」，简化会变成无人知晓的暗坑。
 - **边界**：四要素只做 `[WARN]` 软校验，不增加合并阻断面；`SHORTCUT` 注释靠子会话自觉与审查抽查，不做强制门禁；多端入口指针漂移 `[WARN]` 已在 D-28 落地，本轮不重复改动。
+
+## D-30：修复 Update-SessionLog 反引号转义导致 SESSION_LOG 出现 VT 控制字符
+- **结论**：`.ai/scripts/orchestrate.ps1` 的 `Update-SessionLog` 在双引号 here-string（`@" ... "@`）中给 Markdown 行内代码 `verify_cmd` 只用了单个反引号，PowerShell 把反引号 + 字母 v 解释为垂直制表符（VT，0x0B），导致 `collect` 追加到 `context/SESSION_LOG.md` 的「验证结果」行变成 `门禁 4 <VT>erify_cmd`。现已改为双反引号转义（与同行 main 的转义写法一致），输出恢复为正常的 Markdown 行内代码；`SKILL.md` 升 `v1.15.1`（对应项目 `v1.0.25`），模板仍为 41 个文件。
+- **原因**：PowerShell 双引号字符串与 here-string 中反引号是转义符，Markdown 行内代码的反引号必须双写，或改用单引号字符串拼接；单反引号后跟字母会被吞为控制字符（v = VT、n = 换行、t = 制表符等）。
+- **边界**：只修复日志行的 Markdown 反引号转义，不改动日志字段与归档格式；修复后已用最新模板初始化临时项目并执行 fix 任务 `dispatch` → `collect` 端到端验证，`context/SESSION_LOG.md` 不含 VT 控制字符且正确显示 `verify_cmd` 行内代码。

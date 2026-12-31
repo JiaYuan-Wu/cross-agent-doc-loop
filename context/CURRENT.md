@@ -5,7 +5,7 @@
 
 - **最后更新**：2026-12-31
 - **当前分支**：`main`
-- **当前版本 tag**：`v1.0.24`（版本号只认 main 主干，每次改动落 main 都必须递增）
+- **当前版本 tag**：`v1.0.25`（版本号只认 main 主干，每次改动落 main 都必须递增）
 - **所处阶段**：阶段 0 完成；配套文档规范已先行落定，业务开发尚未启动
 
 ## 1. 当前结论与已实现状态
@@ -16,7 +16,7 @@
 - **新增证据采集脚本** `.ai/scripts/research-probe.ps1`：一次拉取多个仓库的 Star、License、最近提交与归档状态，直接输出可粘贴的横排对比表。已解决本地代理返回 403 的问题，策略为「先绕过代理直连，失败回退系统代理」。
 - `doctor` 扩为 9 项，新增技能库索引与元数据一致性检查，以及 `context/CURRENT.md` 版本号必须等于主干最高 `vX.Y.Z` tag 的检查（尚无 tag 时跳过第 9 项）。
 - **上下文压缩恢复规程已写入规范**：`AGENTS.md` 角色 A 唤醒第 1 步与角色 B 状态声明均要求压缩或重启后重读 `CURRENT.md`、`SESSION_LOG.md` 最近 2 条、任务卡 `HANDOVER` 与命中的 `SKILL.md` 全文，禁止仅凭摘要动手。
-- **项目骨架已回灌 loop 技能**：`templates/` 与本项目同源，新项目跑一次 `init-project.ps1` 即得同一套骨架（当前 41 文件，含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/`）；存量项目加 `-UpgradeRules` 可备份旧规则后升级关键约束文件；技能现为 `v1.15.0`。
+- **项目骨架已回灌 loop 技能**：`templates/` 与本项目同源，新项目跑一次 `init-project.ps1` 即得同一套骨架（当前 41 文件，含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/`）；存量项目加 `-UpgradeRules` 可备份旧规则后升级关键约束文件；技能现为 `v1.15.1`。
 - **本地垃圾自动回收已就绪**：`sync`、`dispatch` 与 `collect` 收尾自动按 7 天保留期清理超期日志/备份、孤儿与废弃沙盒、已合并且已归档分支、被 `.gitignore` 忽略的缓存/测试报告/临时目录与临时文件（`dist`、`build`、`coverage`、`htmlcov`、`test-results`、`tmp`、`*.tmp`、`*.bak`、`*.log`、`.coverage` 等）；并按顶部配置回收超期旧构建产物（`$GcLegacyBuildPatterns`，默认根目录 `dist-*`、`build-*`）、旧安装包目录（`$GcReleaseDirPrefix`，默认 `release-v*`，保留最高版本/当前输出）、仓库根目录被忽略的旧测试产物（`$GcRootTestFilePatterns`）、系统临时区旧目录与本仓库注册的干净旧外部沙盒（`$GcTempWorkspaceDir`，脏或无法核验的进 `[KEEP]`，含 `.git` 的其他仓库目录跳过）；`$GcKeepBuildPaths` 配置的当前构建及其父目录不会被缓存回收连带删除。活跃任务沙盒、未合并分支、`.workbuddy/`、`docs/`、`context/` 与 tracked 文件永不回收。`gc` 预览，`gc -Apply` 立即执行，`sync -NoGC` 关闭当次自动回收；`doctor` 发现可回收残留会打印 `[WARN]` 与清理命令。
 - **流程闭环加固（D-16）**：① `collect` 在合并提交内同步写入 `CURRENT.md` 新版本号并打同号 tag，tag 失败即阻断收尾；新增 `orchestrate.ps1 tag` 供主会话直接提交后补写版本并打 tag，消除版本互锁；② `dispatch` 新增任务卡配置门禁（编号唯一、分支匹配、白名单非空且无通配、`verify_cmd` 非空）、契约门禁（非 `fix/*` 要求 `02_SPEC.md` 无「待填写」且三节有内容）、依赖归档门禁，成环直接 `BLOCKED`；③ `02_SPEC.md` 模板去掉重复调研段，改为依赖与许可清单；④ 主会话收尾读取并清空 `.ai/logs/skill-gap.log`。
 - **模板端到端实测完成**：临时仓库实测 `init-project.ps1` 部署 40 文件 + `doctor` 9 项 PASS；`collect` 全流程（白名单/验收/归档/解锁/更新 CURRENT/打 tag/清沙盒）通过；`tag` 命令两条路径与幂等通过；`fix/*` 豁免契约与调研门禁通过；临时目录已清理。
@@ -35,6 +35,7 @@
 - **冗余清理扩展（D-28）**：参照电商总控工作台 GC 实践，`orchestrate.ps1` 顶部新增 5 个配置：`$GcLegacyBuildPatterns`（默认 `dist-*`、`build-*`，支持通配符，不含通配符时目录自身作为候选）、`$GcKeepBuildPaths`（当前构建保留路径，含父子包含保护，父目录不再被缓存规则整项回收）、`$GcReleaseDirPrefix`（默认 `release-v`，保留最高版本/最新修改/`package.json` 的 `build.directories.output`/前缀+当前版本）、`$GcTempWorkspaceDir`（默认空；仅回收临时区超期且无 `.git` 旧目录与本仓库注册的干净旧 worktree，脏或无法核验的进 `[KEEP]`）、`$GcRootTestFilePatterns`（默认空；只匹配仓库根目录 ignored 超期文件）；所有新目标仍须满足 ignored + 无 tracked + 超期，按规范化全路径去重，目录联接跳过。上游技能升 `v1.13.0`。
 - **合并后分支清理、派发并行校验与老项目偏离自检（D-29）**：① `orchestrate.ps1` 新增 `Remove-TaskBranchArtifacts`，`collect` 第 `[6/6]` 步与 `drop` 共用：移除沙盒、`git worktree prune`、删除本地分支并复核、`origin` 存在且远端有同名分支时 `git push origin --delete`，输出 `[CLEAN]`/`[WARN]`；`dispatch` 遇「分支存在但无沙盒」直接 `BLOCKED` 并提示先 `drop`，沙盒已存在提示复用；② 新增 `Write-ParallelPlanReport` 与 `Get-WhitelistOverlap`：`dispatch` 派发前输出 `[PARALLEL]` 可并行数与波次，或 `[SERIAL]` 逐波列出串行原因（重叠文件）与拆分建议；`sync` 待派发提示写清 READY 数量与并行校验入口；③ `doctor` 新增多端入口指针漂移 `[WARN]`（不计入 9 项）；④ `init-project.ps1` 新增第 `[3/6]` 步老项目偏离自检（旧 AGENTS.md/入口指针未含本流程规则、main 历史直提业务文件、非规范分支与残留任务分支、`core.hooksPath` 被替换、旧规则文件残留、初始化前未提交改动）并打印 loop 闭环指引。上游技能升 `v1.14.0`。
 - **编码节俭与审查纪律（D-30，吸收 ponytail 适用点）**：① `AGENTS.md` 编码底线第 2 条扩写「对方案偷懒，对阅读不偷懒」，要求先读清调用链再动手、汇报写明跳过项与风险，有意简化写 `SHORTCUT: <简化内容> | 代价: <风险或限制> | 替换时机: <何时必须改>` 注释；② `verification-before-done` 升 1.7：`review_notes` 必须按四要素（做什么 / 哪里错 / 怎么修 / 不修会怎样）书写，上一轮被拒的发现连理由传给下一轮审查，代码质量检查核对 `SHORTCUT` 注释；③ `writing-task-cards` 升 1.6：`review_required` 说明补四要素；④ `collect` 门禁 2.5 缺四要素标签打印 `[WARN]` 不阻断，`dispatch` 口令提示四要素；⑤ `docs/04_REVIEW.md` 新增第五节技术债台账，收尾用 `git grep -n "SHORTCUT:"` 汇总。上游技能升 `v1.15.0`。
+- **SESSION_LOG 反引号转义修复（D-31）**：`Update-SessionLog` 的 `verify_cmd` 由单反引号改为双反引号转义（与同行 `main` 写法一致），消除 PowerShell 双引号 here-string 把反引号加 `v` 解释成垂直制表符控制字符的问题，之后每次 `collect` 写出的 `context/SESSION_LOG.md`「验证结果」行不再需要手工修正。上游技能升 `v1.15.1`。
 
 ## 2. 当前存在的问题与待办
 - **真实业务全流程未跑**：`dispatch` 与 `collect` 的门禁已用临时任务卡双向实测（候选不足拦截退出码 1、三候选放行退出码 0，沙盒与分支已清理），仍未用真实业务任务跑通端到端。
@@ -62,7 +63,7 @@
 - **多会话并行规范**：`100%`（AGENTS.md 第四节 + 脚本三项机制）
 - **流程技能库与接力契约**：`100%`（6 个技能 + 索引 + S1 到 S5 串联 + S0 诊断技能）
 - **开源调研阶段与结构门禁**：`100%`（模板、RC-01、候选数量校验、采集脚本、doctor 第 7 至第 9 项）
-- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能现为 `v1.13.0`，新项目 41 文件部署实测 + 全链路冒烟通过）
+- **骨架模板化（loop 技能回灌）**：`100%`（`templates/` 与本项目同源，技能现为 `v1.15.1`，新项目 41 文件部署实测 + 全链路冒烟通过）
 - **存量项目规则升级模式**：`100%`（`-UpgradeRules` 备份后覆盖关键规则文件、业务数据保留、重复执行幂等，已临时仓库实测）
 - **冗余清理扩展（旧构建/旧安装包/临时区/根目录测试产物）**：`100%`（5 个 `$Gc*` 配置项生效，保留与跳过边界已临时仓库端到端实测 0 失败）
 - **版本闭环与派发门禁**：`100%`（`collect` 同提交写版本并打 tag、`tag` 命令、配置/契约/依赖门禁，均已临时仓库实测）

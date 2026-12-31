@@ -697,7 +697,7 @@ function Update-SessionLog {
 ## $(Get-Date -Format 'yyyy-MM-dd HH:mm') | Agent: Sub-Agent ($($Doc.task_id)) | 归档 $($Doc.title)
 - **改动摘要**：交付文件 ``$files``；对外接口：$iface
 $fixLine- **交接与坑点备注**：$notes
-- **验证结果**：门禁 3 白名单与门禁 4 `verify_cmd` 实测通过，已 Squash 合并至 ``main``。
+- **验证结果**：门禁 3 白名单与门禁 4 ``verify_cmd`` 实测通过，已 Squash 合并至 ``main``。
 - **遗留 / 下一步**：$nextAct
 "@
 
