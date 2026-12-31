@@ -181,3 +181,12 @@
   5. 文档同步：`AGENTS.md`、`docs/WORKFLOW_REF.md` 配置表与回收规则表、`references/protocol-details.md` 与模板 `CURRENT.md` 同步。
 - **原因**：长期迭代项目会堆积旧构建目录、旧安装包、系统临时区旧沙盒会话与仓库根目录测试文件；直接扩大 `$GcCacheNames` 会扩大误删面。把项目特有的路径规则提升为顶部配置，并统一复用「ignored + 无 tracked + 超期」与保留白名单，可以在不牺牲安全边界的前提下回收数 GB 级冗余。
 - **边界**：模板默认只启用通用低风险项（`dist-*`、`build-*` 与 `release-v`）；`$GcTempWorkspaceDir` 与 `$GcRootTestFilePatterns` 默认空，由项目按需配置，`$GcTempWorkspaceDir` 若指向多项目共享目录会回收其中超期的非 Git 目录，文档要求只配置本项目专用临时区；`-UpgradeRules` 覆盖规则文件时会覆盖项目在顶部做的 GC 定制，需从备份手工合并；本改动对应技能 `v1.13.0`。
+
+## D-28：合并后分支彻底清理、派发并行校验与老项目偏离自检
+- **结论**：
+  1. `orchestrate.ps1` 新增 `Remove-TaskBranchArtifacts`：统一移除沙盒 -> `git worktree prune` -> 删除本地分支并复核 -> 存在 `origin` 且远端有同名分支时 `git push origin --delete`，返回 `[CLEAN]`/`[WARN]` 摘要；`collect` 第 `[6/6]` 步与 `drop` 共用；清理失败只告警不阻断已完成的提交与 tag，`dispatch` 遇到分支存在但缺沙盒直接 `BLOCKED` 并提示先 `drop <Txx>`。
+  2. `orchestrate.ps1` 新增 `Write-ParallelPlanReport` 与 `Get-WhitelistOverlap`：`dispatch` 分波后输出 `[PARALLEL]` 可并行任务数与波次，或 `[SERIAL]` 逐波列出串行任务、重叠文件与拆分建议；仅 1 个 READY 任务时也提示拆卡提速；沙盒已存在时提示复用，不重复开会话；`sync` 待派发提示写清 READY 数量与并行校验入口。
+  3. `doctor` 新增多端入口指针漂移 `[WARN]`（只告警，9 项 PASS/FAIL 计数不变）；`init-project.ps1` 新增第 `[3/6]` 步老项目偏离自检：已有 `AGENTS.md`/入口指针未含本流程规则、`main` 历史直接提交业务文件、非规范分支与残留任务分支、`core.hooksPath` 被替换、旧版规则文件残留、初始化前未提交改动，逐项给出可执行建议；结尾输出按 loop 规范开发的固定闭环。
+  4. 文档同步：`AGENTS.md` 第四节并行派发与自动合并、`docs/WORKFLOW_REF.md` 命令表与健壮性约定、`references/protocol-details.md`、`SKILL.md`（升 `v1.14.0`，对应项目 `v1.0.23`）、模板 `CURRENT.md`；模板仍为 41 个文件，未新增技能或依赖。
+- **原因**：合并后残留的沙盒目录与分支会占磁盘并干扰下一轮派发；一轮只跑一个子任务会线性拉长交付时间，需要在派发时就把并行机会与串行原因显式打印出来；老项目原有习惯（旧规则文件、main 直提、旧分支）会让新流程形同摆设，需要初始化时体检并给出迁移指引。
+- **边界**：远端分支只在 `origin` 存在且远端确有同名分支时才删除，推送失败仅告警；`doctor` 指针漂移只告警不阻断；老项目自检只提示不自动删除任何旧文件、旧分支或改写历史。

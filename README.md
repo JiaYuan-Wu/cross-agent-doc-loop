@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.22`（项目骨架），技能包版本：`v1.13.0`。
+当前版本：`v1.0.23`（项目骨架），技能包版本：`v1.14.0`。
 
 ## 已具备的能力
 
@@ -17,8 +17,9 @@
 | 跨 Agent 热状态 | `context/CURRENT.md`、`context/DECISIONS.md`、`context/SESSION_LOG.md`、`context/ENV.md` | 上下文压缩或换会话后按固定顺序恢复事实 |
 | 流程技能接力 | `.ai/skills/INDEX.md` 与 6 个 `SKILL.md` | S1 需求拷问 → S2 开源调研 → S3 契约冻结 → S4 拆任务卡 → S5 完成前核验（含 TDD 最小循环与两阶段审查），S0 为故障诊断与系统化调试；修 bug 先按报错与项目地图缩小到文件与函数，再复现与修复 |
 | 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 与 `help` 八个命令 |
+| 合并后分支清理与派发并行校验 | `collect`、`drop`、`dispatch` | `collect` 合并后与 `drop` 销毁后统一清理沙盒目录、本地任务分支、已推送的远端同名分支并执行 `git worktree prune`，输出 `[CLEAN]`/`[WARN]`；`dispatch` 派发前输出 `[PARALLEL]` 可并行数量与波次，或 `[SERIAL]` 逐波列出重叠文件与拆分建议；分支存在但缺沙盒直接 `BLOCKED` 并提示先 `drop`；沙盒已存在提示复用 |
 | 审查门禁与规模分级 | 任务卡 `review_required` 字段 | 跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`，`collect` 校验 `HANDOVER` 的 `review_spec`、`review_quality` 为 `PASS` 且 `review_notes` 非空；L/M、S、XS 三级分流，小改动走轻流程 |
-| 定位提速与轻量化 | `fix/*` 的 `repro_cmd`、`root_cause` 与体量预算 | 修复任务必须填写复现命令与一句话根因，`collect` 门禁 2.6 硬校验，根因归档写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md` 供检索；依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积与传递依赖；`doctor` 对 `AGENTS.md`、技能与脚本超预算打印 `[WARN]`，`collect` 对单任务改动超过 8 文件或约 400 行打印 `[BUDGET]`，均不阻断 |
+| 定位提速与轻量化 | `fix/*` 的 `repro_cmd`、`root_cause` 与体量预算 | 修复任务必须填写复现命令与一句话根因，`collect` 门禁 2.6 硬校验，根因归档写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md` 供检索；依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积与传递依赖；`doctor` 对 `AGENTS.md`、技能与脚本超预算打印 `[WARN]`，`collect` 对单任务改动超过 8 文件或约 400 行打印 `[BUDGET]`，均不阻断；多端入口指针未同时指向 `AGENTS.md` 与 `context/CURRENT.md` 时额外输出 `[WARN]`（不参与 9 项判定） |
 | 项目地图归档链接 | `docs/PROJECT_MAP.md` 任务号列 | `collect` 归档任务卡时在模块登记表追加一行，任务号自动生成指向 `docs/archive/<YYYY-MM>/` 归档任务卡的相对链接，点开即可查看 `HANDOVER` 回执与根因；路径分段自动 URL 编码，归档文件缺失时退回纯文本任务号 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
@@ -26,7 +27,7 @@
 | 冗余文件清理 | `orchestrate.ps1 gc` 与自动触发 | 回收超过 7 天的日志/备份、孤儿与废弃沙盒、已合并且已归档分支、被 `.gitignore` 忽略且超期的缓存/测试报告/临时目录与临时文件（`dist`、`build`、`coverage`、`htmlcov`、`test-results`、`playwright-report`、`.cache`、`tmp`、`temp`、`*.tmp`、`*.bak`、`*.orig`、`*.log` 等），以及旧构建产物（默认根目录 `dist-*`、`build-*`，可配 `$GcLegacyBuildPatterns` 与保留路径 `$GcKeepBuildPaths`）、旧安装包目录（默认 `release-v*`，始终保留最高版本与 `package.json` 的 `build.directories.output`）、仓库根目录被忽略的旧测试产物（`$GcRootTestFilePatterns`）、配置后的系统临时区旧目录与本仓库注册的干净旧 worktree（`$GcTempWorkspaceDir`，含 `.git` 的其他仓库目录与脏沙盒保留）；`sync`、`dispatch` 与 `collect` 收尾自动执行，`gc` 可先预览后 `-Apply`，删除目录前拒绝穿过目录联接与符号链接 |
 | 外部参考资料落盘 | `docs/references/` 与 `docs/references/INDEX.md` | 用户给的 API 文档、字段说明、样例报文与外部链接统一存进 `docs/references/`，一份资料一个文件并在 `INDEX.md` 登记来源与日期；主会话先落盘再进入需求流程，各阶段按需查阅，子会话缺资料设 `BLOCKED`，禁止猜接口 |
 | 用户文档分片与自动汇总 | `docs/user-docs/` 与两份共享文档的自动标记区块 | 用户可见改动写任务专属分片，任务卡 `user_doc` 填分片路径；`collect` 合并时自动汇总到 `README.md` 与 `docs/小白操作手册.md` 并同提交落 `main`，共享文档不写进白名单，并行任务不再互相冲突 |
-| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 41 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/` 分片目录）；存量项目加 `-UpgradeRules` 可先备份旧规则到 `.ai/logs/backup-*` 再升级 `AGENTS.md`、入口指针、`.ai/` 与 `docs/WORKFLOW_REF.md` 等流程约束文件，业务文档与 `context/` 保持不动 |
+| 技能模板与初始化脚本 | `docs/skills/cross-agent-doc-loop/` | 新项目运行 `init-project.ps1` 即得到同样的 41 个文件骨架（含 `README.md`、`docs/小白操作手册.md`、`docs/04_REVIEW.md`、`docs/references/INDEX.md` 与 `docs/user-docs/` 分片目录）；存量项目加 `-UpgradeRules` 可先备份旧规则到 `.ai/logs/backup-*` 再升级 `AGENTS.md`、入口指针、`.ai/` 与 `docs/WORKFLOW_REF.md` 等流程约束文件，业务文档与 `context/` 保持不动；初始化时还会做老项目 loop 规范偏离自检（旧 `AGENTS.md` 或入口指针未含本流程规则、`main` 历史直接提交业务文件、非规范分支与残留任务分支、`core.hooksPath` 被替换、旧规则文件残留、初始化前未提交改动）并打印按 loop 规范开发的 4 步固定闭环 |
 
 ## 3 步快速上手
 
@@ -104,4 +105,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 - 冗余清理只处理被 `.gitignore` 忽略、未被 Git 跟踪且早于保留期（默认 7 天）的本地文件；`node_modules`、`.venv` 等昂贵依赖、受保护目录（`.workbuddy/`、`docs/`、`context/` 等）、当前构建（`$GcKeepBuildPaths`）、旧安装包中最高版本与当前输出目录、有未提交改动或无法核验的外部沙盒与含 `.git` 的其他仓库临时目录永不回收；`$GcTempWorkspaceDir` 默认关闭，仅配置为本工作流专用临时区时才会回收其中超期旧目录；所有回收项与保留期可在 `.ai/scripts/orchestrate.ps1` 顶部 `$Gc*` 变量调整。
 - 定位提速与轻量化中的体量提醒（`[WARN]` 与 `[BUDGET]`）只提示不阻断，阈值可在 `.ai/scripts/orchestrate.ps1` 顶部调整；根因内容是否准确无法由脚本判断，合并后由主会话收尾复盘抽查；`fix/*` 的 `repro_cmd` 与 `root_cause` 非空校验只针对修复任务。
 - 项目地图归档链接只对之后新归档的任务生效，历史行保持纯文本任务号；归档文件被手工删除时链接会失效。
+- 远端分支只在仓库配置了 `origin` 且远端确有同名分支时才由 `collect`/`drop` 删除，推送失败只打印 `[WARN]` 与手动命令；老项目偏离自检只提示不自动删除旧文件、旧分支或改写 Git 历史。
 - 仓库未附加开源许可证文件，默认保留所有权利；如需再分发或商用，请先联系仓库作者。

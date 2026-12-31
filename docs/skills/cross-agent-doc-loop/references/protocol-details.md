@@ -36,7 +36,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   3. `.ai/scripts/*.ps1` 具备 UTF-8 BOM 且 PowerShell AST 0 语法错误
   4. `docs/STATE.md` 已被 `.gitignore` 忽略且未被 Git 跟踪
   5. `context/CURRENT.md` 存在且行数 `≤ 100`；`context/SESSION_LOG.md` 超过 300 行、`AGENTS.md` 超过 200 行、单个 `SKILL.md` 超过 150 行或 `orchestrate.ps1` 超过 2500 行时输出 `[WARN]` 建议精简（不影响 PASS 判定）
-  6. 多端入口指针与核心 `context/` / `docs/WORKFLOW_REF.md` / `docs/03_RESEARCH.md` / `docs/references/INDEX.md` / `.ai/skills/INDEX.md` / `research-probe.ps1` 齐全，且 `README.md`、`docs/小白操作手册.md` 存在并含 `AUTO-USER-DOCS-*` 自动汇总标记，现存 `docs/user-docs/*.md` 分片格式合法，`docs/references/INDEX.md` 含「文件 | 来源」索引表头
+  6. 多端入口指针与核心 `context/` / `docs/WORKFLOW_REF.md` / `docs/03_RESEARCH.md` / `docs/references/INDEX.md` / `.ai/skills/INDEX.md` / `research-probe.ps1` 齐全，且 `README.md`、`docs/小白操作手册.md` 存在并含 `AUTO-USER-DOCS-*` 自动汇总标记，现存 `docs/user-docs/*.md` 分片格式合法，`docs/references/INDEX.md` 含「文件 | 来源」索引表头；任一多端入口指针未同时指向 `AGENTS.md` 与 `context/CURRENT.md`（或 `opencode.json` 未含 `context/CURRENT.md`）时额外打印 `[WARN]`，不参与 9 项 PASS/FAIL 计数
   7. `docs/03_RESEARCH.md` 至少有一节 `RC-xx` 课题，且含「**选用：**」结论
   8. 技能库自洽：`INDEX.md` 登记 6 个技能，每个 `SKILL.md` 有 `name` / `description` / `stage` / `version` / `next`；技能必须登记在 `INDEX.md` 技能清单表且登记版本与 `SKILL.md` 的 `version` 一致；`next` 指向的技能必须存在
   9. `context/CURRENT.md` 与 `README.md` 写明的版本号等于主干最高 `vX.Y.Z` tag；尚无版本 tag 时跳过该项并 PASS
@@ -46,7 +46,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   2. **任务卡配置门禁**：`docs/tasks/` 中 READY 卡必须 `task_id` 唯一且为 `T<数字>`、`branch` 与编号匹配、`whitelist` 非空且无通配或目录、`whitelist` 不含共享汇总文档 `README.md` 与 `docs/小白操作手册.md`、`verify_cmd` 非空、`user_doc` 必填（用户可见改动填 `docs/user-docs/<slug>.md` 且必须已写入 `whitelist`，纯内部改动填 `N/A`）、`review_required` 若出现必须为布尔值 `true` 或 `false`、`depends_on` 全部已归档；未归档依赖提示改 `WAITING`。
   3. **契约门禁**：非 `fix/*` 任务的 `docs/02_SPEC.md` 不得含「待填写」，且「冻结的数据模型」「冻结的接口签名」「错误码约定」三节存在有内容。
   4. **调研门禁**：非 `fix/*` 分支的任务，`research_id` 必须命中 `docs/03_RESEARCH.md` 的课题；`"N/A"` 表示纯业务逻辑，留空仅限 `fix/*`。命中后还会做结构校验：候选 2 到 3 个、表必须横排、含「**选用：**」，`- **调研深度**：S` 豁免候选数量校验。
-  5. 通过后按白名单重叠与 `depends_on` 贪心分波，同波并行建沙盒；循环依赖或分波超过上限直接 `BLOCKED`，不会降级并行。
+  5. 通过后按白名单重叠与 `depends_on` 贪心分波，并输出并行校验报告：`[PARALLEL]` 给出可并行任务数与波次，`[SERIAL]` 逐波说明串行原因（与哪个前序任务重叠了哪些文件）并给出拆分建议；仅 1 个 READY 任务时提示可拆卡提速。同波并行建沙盒；循环依赖或分波超过上限直接 `BLOCKED`，不会降级并行。沙盒已存在打印复用提示，分支存在但缺沙盒直接 `BLOCKED` 并提示先 `drop <Txx>`。
 
 - **`collect <Txx>` 六道硬门禁**：
   1. **门禁 0**：主仓库必须在 `main` 且 `git status --porcelain` 为空。
@@ -54,7 +54,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
   3. **门禁 2、门禁 2.5 与门禁 2.6**：`HANDOVER` JSON 合法、`status == READY_FOR_MERGE`、`mve_passed == true`、`branch` 非空；`TASK-CONFIG.review_required == true` 时 `review_spec == PASS`、`review_quality == PASS` 且 `review_notes` 非空，否则拒绝合并；`fix/*` 修复任务必须填写 `repro_cmd`（复现命令）与 `root_cause`（一句话根因），缺一项即 `BLOCKED`。
   4. **门禁 3（`[1/6]`）**：校验沙盒当前分支与任务卡一致，物理核对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 全在 `TASK-CONFIG.whitelist` 内（配置取自 `main` 冻结卡，防篡改）；白名单含 `README.md` 或 `docs/小白操作手册.md` 直接拒绝合并；`user_doc` 非 `"N/A"` 时合并前校验分片路径规范、已入白名单、沙盒分片含一级标题与 `## README 摘要`、`## 小白操作手册` 两节且非空、现存分片均可解析、两份共享文档含自动汇总标记。
   5. **门禁 4（`[2/6]`）**：脚本在沙盒内亲自重跑 `verify_cmd`，退出码非 0 立即拦截。通过后统计 `git diff --numstat main...<branch>`，改动超过 8 个文件或约 400 行时打印 `[BUDGET]` 提醒（不阻断，由主会话复核范围与依赖）。
-  6. **Squash + 冒烟 + 自动汇总 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **扫描 `docs/user-docs/*.md` 重写 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块** → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md`（任务号链接到归档任务卡，`root_cause` 写入摘要列）→ 追加 `context/SESSION_LOG.md`（含复现命令与根因）→ 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → 卸 Junction 删沙盒删分支 → 重跑 `sync -NoAutoMerge`。
+  6. **Squash + 冒烟 + 自动汇总 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **扫描 `docs/user-docs/*.md` 重写 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块** → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md`（任务号链接到归档任务卡，`root_cause` 写入摘要列）→ 追加 `context/SESSION_LOG.md`（含复现命令与根因）→ 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → `Remove-TaskBranchArtifacts` 清理：卸 Junction 移沙盒、`git worktree prune`、删除本地分支并复核、`origin` 存在且远端有同名分支时 `git push origin --delete`，输出 `[CLEAN]`/`[WARN]` → 重跑 `sync -NoAutoMerge`。
 
 - **主会话第一步落盘参考资料**：用户给出 API 文档、字段说明、样例报文或外部链接时，先存入 `docs/references/` 并在 `docs/references/INDEX.md` 登记（文件、来源、日期、用途或关联任务），再进入拷问、调研与契约冻结；`AGENTS.md` 红线 8。
 - **自动合并与版本号单一来源**：`sync` 巡检发现 `READY_FOR_MERGE` 且主仓库在 `main` 并干净时，自动逐个 `collect`；`collect` 与 `drop` 末尾的 `sync` 固定带 `-NoAutoMerge` 阻断递归。版本号只认 `main` 主干最高 `vX.Y.Z`，每次落 `main` 的提交都必须把 patch 加一打新 tag，会话严禁自行指定版本；`collect` 在同提交内同步写 `CURRENT.md`、同步改写 `README.md` 的「当前版本：`vX.Y.Z`」行并打 tag，主会话直接提交后运行 `orchestrate.ps1 tag` 自动补写并打 tag；`doctor` 第 9 项校验 `CURRENT.md`、`README.md` 与主干最高 tag 一致。
@@ -72,7 +72,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 - **`tag` 主会话收尾**：在 `main` 且工作区干净时运行；当前提交已带版本 tag 则跳过；否则按主干最高 `vX.Y.Z` 取 patch 加一，`CURRENT.md` 版本行未更新时补写，同时单独核对并同步 `README.md` 的「当前版本」行（`CURRENT.md` 已手动预写时也会同步 `README.md`），需要时生成 `chore(release)` 收尾提交，再打新 tag（失败退出码 1）。
 
-- **`drop` 安全确认**：销毁沙盒前盘点未提交改动与 `main` 未合并提交（含 `feat/*`、`fix/*` 分支）；有风险或无法核验时列出清单并要求输入完整指令 `DROP <Txx>`，无风险保留一次 `y`；输入不匹配零删除退出。清理走 `Remove-WorktreeSafely`：先解除 Junction，默认不带 `--force`，仅 `collect`（已过脏检查）与二次确认后的 `drop` 才强制移除。
+- **`drop` 安全确认**：销毁沙盒前盘点未提交改动与 `main` 未合并提交（含 `feat/*`、`fix/*` 分支）；有风险或无法核验时列出清单并要求输入完整指令 `DROP <Txx>`，无风险保留一次 `y`；输入不匹配零删除退出。清理走 `Remove-TaskBranchArtifacts` 与 `Remove-WorktreeSafely`：先解除 Junction 移除沙盒并 `git worktree prune`，删除 `feat/*` 与 `fix/*` 本地分支，`origin` 存在且远端有同名分支时同步删除远端分支，逐项输出 `[DONE]`/`[WARN]`；沙盒目录不是有效工作树时中止删除并保留分支。
 
 ## 3. 流程技能库（`.ai/skills/`，按需加载）
 

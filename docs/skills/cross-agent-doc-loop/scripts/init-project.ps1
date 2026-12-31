@@ -85,7 +85,34 @@ function Test-FileContentEqual {
     return ($hashA -eq $hashB)
 }
 
-Write-Host "`n[1/5] 检查并初始化 Git 仓库: $TargetPath" -ForegroundColor Cyan
+function Invoke-GitQuiet {
+    param([string[]]$GitArgs)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { return (& git @GitArgs 2>$null) } finally { $ErrorActionPreference = $prev }
+}
+
+# 初始化前快照：用于识别老项目原有习惯偏离（只提示，不阻断初始化）
+$preHadGit = Test-Path (Join-Path $TargetPath ".git")
+$preDirtyCount = 0
+$preHooksPath = ""
+$preBranches = @()
+$preMainFiles = @()
+if ($preHadGit) {
+    $preDirtyRaw = ((Invoke-GitQuiet @("-C", $TargetPath, "status", "--porcelain")) | Out-String).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($preDirtyRaw)) {
+        $preDirtyCount = @($preDirtyRaw -split '\r?\n' | Where-Object { $_.Trim() -ne '' }).Count
+    }
+    $preHooksPath = ((Invoke-GitQuiet @("-C", $TargetPath, "config", "--get", "core.hooksPath")) | Out-String).Trim()
+    $preBranches = @((Invoke-GitQuiet @("-C", $TargetPath, "for-each-ref", "--format=%(refname:short)", "refs/heads")) | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" })
+    $preAllFiles = @((Invoke-GitQuiet @("-C", $TargetPath, "log", "--format=", "--name-only", "HEAD")) | ForEach-Object { "$_".Trim() } | Where-Object { $_ -ne "" } | Select-Object -Unique)
+    $preMainFiles = @($preAllFiles | Where-Object {
+        $p = ($_ -replace '\\', '/')
+        -not ($p -match '^(docs|context|\.ai)/' -or $p -match '^(AGENTS\.md|README\.md|CLAUDE\.md|GEMINI\.md|WORKBUDDY\.md|CODEBUDDY\.md|QWEN\.md|opencode\.json|\.gitignore|\.gitattributes)$' -or $p -match '^\.(cursor|trae|lingma|comate|dsh)/rules/')
+    })
+}
+
+Write-Host "`n[1/6] 检查并初始化 Git 仓库: $TargetPath" -ForegroundColor Cyan
 if (-not (Test-Path (Join-Path $TargetPath ".git"))) {
     git -C $TargetPath init -b main | Out-Null
     if ($LASTEXITCODE -ne 0) {
@@ -97,7 +124,7 @@ if (-not (Test-Path (Join-Path $TargetPath ".git"))) {
     Write-Host "  [SKIP] 已存在 Git 仓库" -ForegroundColor DarkCyan
 }
 
-Write-Host "`n[2/5] 部署模板骨架与增量融合配置 (Force=$Force)..." -ForegroundColor Cyan
+Write-Host "`n[2/6] 部署模板骨架与增量融合配置 (Force=$Force)..." -ForegroundColor Cyan
 $copied = 0
 $skipped = 0
 $upgraded = 0
@@ -191,7 +218,83 @@ if ($backupDir) {
     Write-Host "  [BACKUP] 已将覆盖前的旧文件备份至: $backupDir" -ForegroundColor Yellow
 }
 
-Write-Host "`n[3/5] 配置 Git 本地钩子路径 (.ai/hooks)..." -ForegroundColor Cyan
+Write-Host "`n[3/6] 老项目 loop 规范偏离自检..." -ForegroundColor Cyan
+$deviationNotes = @()
+$deviationHints = @()
+
+# 1) 已有 AGENTS.md 与入口指针是否真的包含本流程规则（默认模式跳过已有文件，容易残留旧规则）
+if ((-not $Force) -and (-not $UpgradeRules)) {
+    $agentsDst = Join-Path $TargetPath "AGENTS.md"
+    if (Test-Path -LiteralPath $agentsDst) {
+        $agentsRaw = Get-Content -LiteralPath $agentsDst -Raw -Encoding UTF8
+        if (($agentsRaw -notmatch '角色 B：子会话') -or ($agentsRaw -notmatch 'orchestrate\.ps1')) {
+            $deviationNotes += "已有 AGENTS.md 未包含本流程红线（角色 B 子会话协议与 orchestrate.ps1 约定），Agent 仍会按旧规则开发"
+        }
+    }
+    foreach ($pf in @("CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md")) {
+        $pFull = Join-Path $TargetPath $pf
+        if (-not (Test-Path -LiteralPath $pFull)) { continue }
+        $pRaw = Get-Content -LiteralPath $pFull -Raw -Encoding UTF8
+        if (($pRaw -notmatch 'AGENTS\.md') -or ($pRaw -notmatch 'context/CURRENT\.md')) {
+            $deviationNotes += "入口指针 $($pf -replace '\\','/') 未指向 AGENTS.md 与 context/CURRENT.md，对应 Agent 读不到本流程规则"
+        }
+    }
+    if ($deviationNotes.Count -gt 0) {
+        $deviationHints += "运行 init-project.ps1 -TargetDir `"$TargetPath`" -UpgradeRules 覆盖升级规则文件与入口指针（覆盖前自动备份到 .ai/logs/backup-*）"
+    }
+}
+
+# 2) main 历史里是否有业务文件被直接提交
+if ($preHadGit -and $preMainFiles.Count -gt 0) {
+    $sample = ($preMainFiles | Select-Object -First 6) -join ", "
+    if ($preMainFiles.Count -gt 6) { $sample += " 等" }
+    $deviationNotes += "main 历史里有 $($preMainFiles.Count) 个业务文件是直接提交的（如 $sample）"
+    $deviationHints += "旧历史无需改写；之后业务代码一律在 feat/Txx-* 或 fix/Txx-* 沙盒开发，由 dispatch 派发、collect 合并，pre-commit 钩子会拦截直接向 main 提交业务文件"
+}
+
+# 3) 分支命名偏离与残留任务分支
+$nonStdBranches = @($preBranches | Where-Object { $_ -ne "main" -and $_ -notmatch '^(feat|fix)/T\d+' })
+if ($nonStdBranches.Count -gt 0) {
+    $bl = ($nonStdBranches | Select-Object -First 6) -join ", "
+    $deviationNotes += "存在不符合 feat/Txx-* 或 fix/Txx-* 命名的分支: $bl"
+    $deviationHints += "确认这些分支代码已合并后手动删除（git branch -d <分支名>），避免与新流程分支混淆"
+}
+$stdBranches = @($preBranches | Where-Object { $_ -match '^(feat|fix)/T\d+' })
+if ($stdBranches.Count -gt 0) {
+    $deviationNotes += "已有 $($stdBranches.Count) 个 feat/fix 任务分支: $(($stdBranches | Select-Object -First 5) -join ', ')"
+    $deviationHints += "对应任务卡已归档的残留分支可运行 .\.ai\scripts\orchestrate.ps1 gc -Apply 回收；未合并的请先人工确认"
+}
+
+# 4) 原 core.hooksPath 被替换
+if ($preHooksPath -ne "" -and $preHooksPath -ne ".ai/hooks") {
+    $deviationNotes += "原 core.hooksPath 为 '$preHooksPath'，本次已改为 .ai/hooks"
+    $deviationHints += "如原钩子仍有业务用途，请把逻辑合并进 .ai/hooks/ 下的钩子，避免绕过本流程门禁"
+}
+
+# 5) 旧版规则文件残留
+$legacyRuleFiles = @(@(".cursorrules", ".windsurfrules", ".clinerules", ".github\copilot-instructions.md") | Where-Object { Test-Path -LiteralPath (Join-Path $TargetPath $_) })
+if ($legacyRuleFiles.Count -gt 0) {
+    $deviationNotes += "检测到旧版规则文件: $(($legacyRuleFiles -join ', '))，可能与本流程红线冲突"
+    $deviationHints += "打开确认后删除，或把内容改为只指向 AGENTS.md，避免 Agent 同时读到两套规则"
+}
+
+# 6) 初始化前未提交改动
+if ($preDirtyCount -gt 0) {
+    $deviationNotes += "初始化前主仓库有 $preDirtyCount 项未提交改动，已与本次初始化文件混在一起"
+    $deviationHints += "提交前先用 git status 区分原有业务改动与初始化骨架改动，建议分开提交"
+}
+
+if ($deviationNotes.Count -eq 0) {
+    Write-Host "  [PASS] 未发现老项目习惯偏离，可直接按 loop 规范开发。" -ForegroundColor Green
+} else {
+    Write-Host "  [提示] 发现 $($deviationNotes.Count) 项老项目习惯偏离（仅提示，不阻断初始化）：" -ForegroundColor Yellow
+    foreach ($n in $deviationNotes) { Write-Host "    - $n" -ForegroundColor Yellow }
+    Write-Host "  处理建议：" -ForegroundColor DarkCyan
+    foreach ($h in @($deviationHints | Select-Object -Unique)) { Write-Host "    - $h" -ForegroundColor DarkCyan }
+}
+Write-Host "  强制保障：pre-commit 钩子拦截 main 直接提交业务代码；dispatch 四道门禁 + 并行校验；collect 六道门禁 + 合并后清理沙盒与分支。" -ForegroundColor DarkCyan
+
+Write-Host "`n[4/6] 配置 Git 本地钩子路径 (.ai/hooks)..." -ForegroundColor Cyan
 git -C $TargetPath config core.hooksPath .ai/hooks
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] 设置 core.hooksPath 失败。" -ForegroundColor Red
@@ -213,7 +316,7 @@ if ([string]::IsNullOrWhiteSpace($uName) -or [string]::IsNullOrWhiteSpace($uMail
     Write-Host "  [WARN] 当前未检测到 Git user.name 或 user.email，首次 commit 前请先设置（例如 git config user.name \"you\" && git config user.email \"you@local\"）。" -ForegroundColor Yellow
 }
 
-Write-Host "`n[4/5] 校验部署完整性、脚本语法并执行 doctor 体检..." -ForegroundColor Cyan
+Write-Host "`n[5/6] 校验部署完整性、脚本语法并执行 doctor 体检..." -ForegroundColor Cyan
 $requiredArtifacts = @(
     ".ai\skills\INDEX.md",
     ".ai\skills\grillme\SKILL.md",
@@ -255,7 +358,7 @@ try {
         Write-Host "[ERROR] doctor 体检未通过 (退出码 $LASTEXITCODE)。" -ForegroundColor Red
         exit 1
     }
-    Write-Host "[5/5] 首次运行 sync 刷新全局看板..." -ForegroundColor Cyan
+    Write-Host "[6/6] 首次运行 sync 刷新全局看板..." -ForegroundColor Cyan
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File $orchPath sync
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[ERROR] sync 执行失败 (退出码 $LASTEXITCODE)。" -ForegroundColor Red
@@ -267,3 +370,8 @@ try {
 
 Write-Host "`n[DONE] 项目 '$TargetPath' 已完成 Cross-Agent Doc Loop 初始化与体检！" -ForegroundColor Green
 Write-Host "下一步：检查文件后可执行 git add . && git commit -m `"chore: 初始化跨 Agent 文档闭环骨架`"`n" -ForegroundColor Yellow
+Write-Host "[LOOP] 初始化后按本流程开发的固定闭环（禁止在 main 直接写业务代码）：" -ForegroundColor Cyan
+Write-Host "  1. 需求 / 调研 / 契约写入 docs/（M/L 级按 S1 到 S5 技能接力）"
+Write-Host "  2. 拆任务卡到 docs/tasks/Txx-*.md 并提交 main（whitelist 互不重叠才能并行）"
+Write-Host "  3. 运行 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 dispatch 派发沙盒，按 [PARALLEL]/[SERIAL] 提示同波次多会话并行执行"
+Write-Host "  4. 开发完成后运行 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrate.ps1 collect Txx 过门禁合并，并自动清理沙盒、本地分支与远端同名分支`n" -ForegroundColor Cyan

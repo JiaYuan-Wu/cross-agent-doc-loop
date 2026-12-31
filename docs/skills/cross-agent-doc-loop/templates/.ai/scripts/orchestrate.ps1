@@ -324,6 +324,63 @@ function Get-ParallelGroups {
     return ,$groups
 }
 
+# 两个任务的白名单交集（用于解释为何无法并行）
+function Get-WhitelistOverlap {
+    param($DocA, $DocB)
+    $fa = @(Get-TaskFiles -Doc $DocA)
+    $fb = @(Get-TaskFiles -Doc $DocB)
+    $shared = @()
+    foreach ($f in $fa) {
+        if ($fb -contains $f) { $shared += $f }
+    }
+    return @($shared | Select-Object -Unique)
+}
+
+# 派发前并行机会校验：明确给出可并行数量，串行时逐波说明受限原因与拆分建议
+function Write-ParallelPlanReport {
+    param([array]$Groups)
+    $allDocs = @()
+    foreach ($g in @($Groups)) { $allDocs += @($g) }
+    $total = $allDocs.Count
+    $waveCount = @($Groups).Count
+    $maxWave = 0
+    foreach ($g in @($Groups)) {
+        if (@($g).Count -gt $maxWave) { $maxWave = @($g).Count }
+    }
+    if ($total -le 1) {
+        Write-Host "[SERIAL] 当前仅 $total 个 READY 任务，没有可并行任务；想提速可把后续工作拆成 whitelist 互不重叠的多个任务卡一起派发。" -ForegroundColor Yellow
+        return
+    }
+    if ($maxWave -ge 2) {
+        Write-Host "[PARALLEL] 并行校验通过：$total 个任务最多可同时并行 $maxWave 个（共 $waveCount 波），请同波次同时开多个会话执行，不要排队。" -ForegroundColor Green
+    } else {
+        Write-Host "[SERIAL] 并行校验提醒：$total 个 READY 任务被排成 $waveCount 波，每波只能跑 1 个，当前没有可并行任务。" -ForegroundColor Yellow
+    }
+    $earlier = @()
+    for ($i = 0; $i -lt $waveCount; $i++) {
+        $g = @($Groups[$i])
+        $ids = ($g | ForEach-Object { $_.task_id }) -join ", "
+        if ($g.Count -ge 2) {
+            Write-Host ("  [WAVE {0}] 可并行 {1} 个: {2}" -f ($i + 1), $g.Count, $ids) -ForegroundColor Green
+        } elseif ($earlier.Count -gt 0) {
+            $d = $g[0]
+            $reasons = @()
+            foreach ($prev in $earlier) {
+                $shared = @(Get-WhitelistOverlap -DocA $d -DocB $prev)
+                if ($shared.Count -gt 0) {
+                    $reasons += ("与 " + $prev.task_id + " 重叠文件 " + ($shared -join ", "))
+                }
+            }
+            $reasonText = ($reasons | Select-Object -Unique) -join "；"
+            if ([string]::IsNullOrWhiteSpace($reasonText)) { $reasonText = "受前序波次限制" }
+            Write-Host ("  [WAVE {0}] 仅 1 个任务 {1}，串行原因: whitelist 重叠（{2}）。建议让重叠文件只归属一个任务，或拆成多个互不重叠的小任务卡，避免一轮只跑一个任务拖慢开发。" -f ($i + 1), $d.task_id, $reasonText) -ForegroundColor Yellow
+        } else {
+            Write-Host ("  [WAVE {0}] 可并行 {1} 个: {2}" -f ($i + 1), $g.Count, $ids) -ForegroundColor DarkCyan
+        }
+        $earlier += $g
+    }
+}
+
 # ---------- 自动版本 tag：版本号只认 main 主干，合并成功后 patch 自动加一 ----------
 # 从仓库最高 vX.Y.Z 递增，返回新 tag 名；无历史 tag 时用 v1.0.1 起步（v1.0.0 为宪法基线）
 function Get-NextVersionTag {
@@ -444,6 +501,65 @@ function Remove-WorktreeSafely {
         Invoke-QuietNative { git worktree remove $WtPath } | Out-Null
     }
     return (-not (Test-Path $WtPath))
+}
+
+# 合并或销毁后彻底清理任务分支残留：沙盒目录、本地分支、远端同名分支与 worktree 元数据
+function Remove-TaskBranchArtifacts {
+    param([string]$WtPath, [string[]]$Branches, [switch]$ForceBranch)
+    $root = $RepoRoot
+    $removedWt = @()
+    $removedLocal = @()
+    $removedRemote = @()
+    $warnings = @()
+
+    if (-not [string]::IsNullOrWhiteSpace($WtPath) -and (Test-Path -LiteralPath $WtPath)) {
+        if (Remove-WorktreeSafely -WtPath $WtPath -Force) {
+            $removedWt += $WtPath
+        } elseif (Test-Path -LiteralPath $WtPath) {
+            $warnings += "沙盒目录未能移除: $WtPath（可重试 drop <Txx> 或手动删除该目录）"
+        }
+    }
+    Invoke-QuietNative { git -C $root worktree prune } | Out-Null
+
+    $hasOrigin = $false
+    Invoke-QuietNative { git -C $root remote get-url origin } | Out-Null
+    if ($LASTEXITCODE -eq 0) { $hasOrigin = $true }
+
+    foreach ($b in @($Branches)) {
+        if ([string]::IsNullOrWhiteSpace($b)) { continue }
+        Invoke-QuietNative { git -C $root show-ref --verify --quiet "refs/heads/$b" } | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            if ($ForceBranch) {
+                Invoke-QuietNative { git -C $root branch -D $b } | Out-Null
+            } else {
+                Invoke-QuietNative { git -C $root branch -d $b } | Out-Null
+            }
+            Invoke-QuietNative { git -C $root show-ref --verify --quiet "refs/heads/$b" } | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                $warnings += "本地分支未删除: $b（可能被其他工作树占用或仍有未合并提交，可手动执行 git branch -D $b）"
+            } else {
+                $removedLocal += $b
+            }
+        }
+        if ($hasOrigin) {
+            $remoteHit = (Invoke-QuietNative { git -C $root ls-remote --heads origin $b }) | Out-String
+            if (-not [string]::IsNullOrWhiteSpace($remoteHit)) {
+                Invoke-QuietNative { git -C $root push origin --delete $b } | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                    $removedRemote += $b
+                } else {
+                    $warnings += "远端分支删除失败: origin/$b（可手动执行 git push origin --delete $b）"
+                }
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        Worktree       = @($removedWt)
+        LocalBranches  = @($removedLocal)
+        RemoteBranches = @($removedRemote)
+        Warnings       = @($warnings)
+    }
 }
 
 function Get-ArchivedTaskIds {
@@ -1203,10 +1319,10 @@ switch ($Command) {
     "help" {
         Write-Host "`n用法: $RunPrefix <命令> [任务编号]`n" -ForegroundColor Cyan
         Write-Host "  doctor          只读体检 9 项核心环境健康度（钩子/换行/BOM/忽略规则/上下文/入口/调研/技能库/版本号）"
-        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree（含任务卡配置、依赖归档、契约冻结、调研结构四道门禁）"
+        Write-Host "  dispatch        批量创建 READY 任务的并发 Worktree（含任务卡配置、依赖归档、契约冻结、调研结构四道门禁，并校验可并行任务、提示串行原因）"
         Write-Host "  sync            跨目录巡检文档状态、分支提交数与卡死日志，局部刷新 docs/STATE.md（含自动垃圾回收）"
-        Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 更新 CURRENT 版本 -> 打 tag"
-        Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒与分支"
+        Write-Host "  collect <Txx>   执行白名单与验收命令硬核验 -> 合并 -> 冒烟 -> 移入归档 -> 更新 CURRENT 版本 -> 打 tag -> 清理沙盒与本地/远端分支"
+        Write-Host "  drop    <Txx>   安全卸载映射并销毁指定任务沙盒、本地分支与远端同名分支"
         Write-Host "  tag             主会话直接提交到 main 后补写 CURRENT.md 版本号并打新版本 tag"
         Write-Host "  gc              回收超期日志/缓存/测试报告/临时文件/根目录测试产物/孤儿沙盒/已合并分支/旧构建/旧安装包/旧外部沙盒与临时目录（默认预览，加 -Apply 才删除；sync 与 dispatch 自动执行）`n"
     }
@@ -1438,6 +1554,25 @@ switch ($Command) {
         }
         Report-Check $versionOk $versionName $versionHint
 
+        # 多端入口指针漂移提醒（只告警，不计入 9 项）：旧项目保留的原指针若未指向 AGENTS.md 与 context/CURRENT.md，Agent 会读不到本流程规则
+        $pointerDrift = @()
+        foreach ($pf in @("CLAUDE.md", "GEMINI.md", "WORKBUDDY.md", "CODEBUDDY.md", "QWEN.md", ".cursor\rules\00-context.mdc", ".trae\rules\project_rules.md", ".lingma\rules\project_rule.md", ".comate\rules\project_rules.md", ".dsh\rules\00-context.md")) {
+            $pFull = Join-Path $RepoRoot $pf
+            if (-not (Test-Path -LiteralPath $pFull)) { continue }
+            $pRaw = Get-Content -LiteralPath $pFull -Raw -Encoding UTF8
+            if (($pRaw -notmatch 'AGENTS\.md') -or ($pRaw -notmatch 'context/CURRENT\.md')) {
+                $pointerDrift += ($pf -replace '\\', '/')
+            }
+        }
+        $ocFile = Join-Path $RepoRoot "opencode.json"
+        if (Test-Path -LiteralPath $ocFile) {
+            $ocRaw = Get-Content -LiteralPath $ocFile -Raw -Encoding UTF8
+            if ($ocRaw -notmatch 'context/CURRENT\.md') { $pointerDrift += "opencode.json" }
+        }
+        if ($pointerDrift.Count -gt 0) {
+            Write-Host ("  [WARN] 多端入口指针漂移（只告警）：{0} 未指向 AGENTS.md 与 context/CURRENT.md。运行 init-project.ps1 -UpgradeRules 可统一升级（旧文件自动备份）。" -f ($pointerDrift -join ", ")) -ForegroundColor Yellow
+        }
+
         $gcSummary = Invoke-GarbageCollection -SummaryOnly -Quiet
         if ($null -ne $gcSummary -and $gcSummary.Count -gt 0) {
             Write-Host ("  [WARN] 发现 {0} 项可回收的开发测试残留（约 {1:N2} MB），运行下方命令可立即清理；sync 与 dispatch 也会自动回收：" -f $gcSummary.Count, ($gcSummary.Size / 1MB)) -ForegroundColor Yellow
@@ -1646,7 +1781,9 @@ switch ($Command) {
             Write-Host "[BLOCKED] 依赖分组失败，禁止派发。请先修正任务卡的 depends_on 依赖关系。" -ForegroundColor Red
             exit 1
         }
-        Write-Host "[GROUP] 自动冲突分析完成，共 $($waveGroups.Count) 个波次（同波次内无文件重叠、无依赖，可并行）`n" -ForegroundColor Magenta
+        Write-Host "[GROUP] 自动冲突分析完成，共 $($waveGroups.Count) 个波次（同波次内无文件重叠、无依赖，可并行）" -ForegroundColor Magenta
+        Write-ParallelPlanReport -Groups $waveGroups
+        Write-Host ""
 
         $dispatched = @()
         $waveNo = 0
@@ -1660,6 +1797,11 @@ switch ($Command) {
                 $branch = $doc.branch
 
                 if (-not (Test-Path $wtPath)) {
+                    Invoke-QuietNative { git show-ref --verify --quiet "refs/heads/$branch" } | Out-Null
+                    if ($LASTEXITCODE -eq 0) {
+                        Write-Host "[BLOCKED] 分支 $branch 已存在但没有对应沙盒，可能是上次残留。请先执行 '$RunPrefix drop $id' 清理后再 dispatch（或手动 git branch -D $branch）。" -ForegroundColor Red
+                        exit 1
+                    }
                     Write-Host "[DISPATCH] 创建并发沙盒 $id -> $wtPath ($branch)" -ForegroundColor Cyan
                     Invoke-QuietNative { git worktree add -b $branch $wtPath main } | Out-Null
                     if ($LASTEXITCODE -ne 0) {
@@ -1667,7 +1809,7 @@ switch ($Command) {
                         exit 1
                     }
                 } else {
-                    Write-Host "[SKIP] 沙盒已存在: $wtPath" -ForegroundColor Yellow
+                    Write-Host "[SKIP] 沙盒已存在: $wtPath（上次可能已派发，直接复用即可，不要重复新建同一任务的会话；确需重来请先 drop $id）" -ForegroundColor Yellow
                 }
 
                 Init-WorktreeEnv -WtPath $wtPath
@@ -1778,7 +1920,7 @@ switch ($Command) {
         } elseif ($readyMerge.Count -gt 0) {
             $nextCmd = "执行 '$RunPrefix collect $($readyMerge[0])' 进行硬核验合并与归档。"
         } elseif ($readyDispatch.Count -gt 0) {
-            $nextCmd = "有已解锁的待派发任务 [$($readyDispatch -join ', ')]，可执行 '$RunPrefix dispatch' 并发启动。"
+            $nextCmd = "有已解锁的待派发任务 [$($readyDispatch -join ', ')]（共 $($readyDispatch.Count) 个），执行 '$RunPrefix dispatch' 一次性创建沙盒；按输出的 [PARALLEL]/[SERIAL] 校验结果同波次并行执行，避免一次只跑一个任务。"
         } elseif ((Test-Path $TasksDir) -and @(Get-ChildItem -Path $TasksDir -Filter "T*.md").Count -eq 0) {
             $nextCmd = "所有任务已清空归档！请回到主会话运行回归测试并生成 docs/04_REVIEW.md 收尾。"
         }
@@ -2150,11 +2292,20 @@ $($rows -join "`n")
         $tagOk = New-VersionTag -Tag $nextTag -TaskId $id
         if (-not $tagOk) { exit 1 }
 
-        Write-Host "[6/6] 正在安全卸载依赖联接并清理沙盒与临时分支..." -ForegroundColor Cyan
-        if (-not (Remove-WorktreeSafely -WtPath $wtPath -Force)) {
-            Write-Host "[WARN] 沙盒目录未能完全移除（提交与 tag 已完成），请稍后重试 drop $id 或手动清理残留目录。" -ForegroundColor Yellow
+        Write-Host "[6/6] 正在安全卸载依赖联接并彻底清理沙盒与任务分支..." -ForegroundColor Cyan
+        $cleanup = Remove-TaskBranchArtifacts -WtPath $wtPath -Branches @($branch) -ForceBranch
+        $cleanParts = @()
+        if ($cleanup.Worktree.Count -gt 0) { $cleanParts += "沙盒目录" }
+        if ($cleanup.LocalBranches.Count -gt 0) { $cleanParts += "本地分支 $branch" }
+        if ($cleanup.RemoteBranches.Count -gt 0) { $cleanParts += "远端分支 origin/$branch" }
+        if ($cleanParts.Count -gt 0) {
+            Write-Host ("  [CLEAN] 合并后已清理: " + ($cleanParts -join "、") + "，已刷新 worktree 元数据（git worktree prune）。") -ForegroundColor DarkCyan
+        } else {
+            Write-Host "  [CLEAN] 无遗留沙盒或分支需要清理，worktree 元数据已刷新。" -ForegroundColor DarkCyan
         }
-        Invoke-QuietNative { git branch -D $branch } | Out-Null
+        foreach ($w in $cleanup.Warnings) {
+            Write-Host "  [WARN] $w（提交与 tag 已完成，不阻断收尾）" -ForegroundColor Yellow
+        }
 
         & $PSCommandPath sync -NoAutoMerge
         Write-Host "[DONE] 任务 $id 全流程闭环交付完成！" -ForegroundColor Green
@@ -2286,15 +2437,25 @@ $($rows -join "`n")
             if ($confirm -ne "y" -and $confirm -ne "Y") { exit 0 }
         }
 
-        if (Test-Path $wtPath) {
-            $wtRemovedOk = Remove-WorktreeSafely -WtPath $wtPath -Force
-            if (-not $wtRemovedOk) {
-                Write-Host "[ERROR] 沙盒移除失败，临时分支保持原样，请检查后重试。" -ForegroundColor Red
-                exit 1
-            }
+        if ((Test-Path $wtPath) -and (-not (Test-Path (Join-Path $wtPath ".git")))) {
+            Write-Host "[ERROR] 沙盒目录不是有效工作树，已中止删除，临时分支保持原样，请人工检查: $wtPath" -ForegroundColor Red
+            exit 1
         }
-        foreach ($b in $branches) { Invoke-QuietNative { git branch -D $b } | Out-Null }
-        Write-Host "[DONE] 任务 $id 沙盒与分支已安全清理。`n" -ForegroundColor Green
+        $dropClean = Remove-TaskBranchArtifacts -WtPath $wtPath -Branches $branches -ForceBranch
+        if (Test-Path $wtPath) {
+            Write-Host "[ERROR] 沙盒移除失败，临时分支保持原样，请检查后重试: $wtPath" -ForegroundColor Red
+            exit 1
+        }
+        foreach ($w in $dropClean.Warnings) { Write-Host "[WARN] $w" -ForegroundColor Yellow }
+        $dropParts = @()
+        if ($dropClean.Worktree.Count -gt 0) { $dropParts += "1 个沙盒" }
+        if ($dropClean.LocalBranches.Count -gt 0) { $dropParts += "$($dropClean.LocalBranches.Count) 个本地分支" }
+        if ($dropClean.RemoteBranches.Count -gt 0) { $dropParts += "$($dropClean.RemoteBranches.Count) 个远端分支" }
+        if ($dropParts.Count -gt 0) {
+            Write-Host ("[DONE] 任务 $id 已安全清理: " + ($dropParts -join "、") + "，已刷新 worktree 元数据。`n") -ForegroundColor Green
+        } else {
+            Write-Host "[OK] 任务 $id 没有需要清理的沙盒或分支，已刷新 worktree 元数据。`n" -ForegroundColor DarkCyan
+        }
         & $PSCommandPath sync -NoAutoMerge
     }
 }

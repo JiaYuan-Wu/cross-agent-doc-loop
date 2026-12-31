@@ -10,7 +10,7 @@
 | `README.md` | 仓库门面：项目定位、能力清单、3 步快速上手与已知限制 | 已建立 |
 | `AGENTS.md` / 多端入口指针 | 全局工程宪法与多 Agent 统一入口（国际+国内主流：`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/`、`.trae/rules/`、`.lingma/rules/`、`.comate/rules/`、`.dsh/rules/`） | 已建立 |
 | `context/` | 跨 Agent 实时上下文（`CURRENT.md`、`DECISIONS.md`、`SESSION_LOG.md`、`ENV.md`） | 已建立 |
-| `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检与过期开发测试文件清理一体化引擎；对修复任务校验复现命令与根因并写入项目地图，对文档/脚本超预算和单任务改动过大打印提醒 | 已建立 |
+| `.ai/scripts/orchestrate.ps1` | 调度、巡检、硬校验、归档、体检与过期开发测试文件清理一体化引擎；派发前做并行校验（`[PARALLEL]`/`[SERIAL]`），合并与销毁后清理沙盒、本地分支与远端同名分支并刷新 worktree 元数据；对修复任务校验复现命令与根因并写入项目地图，对文档/脚本超预算和单任务改动过大打印提醒 | 已建立 |
 | `.ai/skills/` | 流程技能库（按需加载层）：`INDEX.md` 索引 + 6 个 `SKILL.md`（`grillme`、`research-open-source`、`freezing-spec`、`writing-task-cards`、`verification-before-done`、`diagnosing-flow`），按 S1 到 S5 接力，S0 为横切诊断 | 已建立 |
 | `.ai/scripts/research-probe.ps1` | 调研证据采集器，一次拉全候选仓库的 Star、License、最近提交与归档状态，输出可粘贴的横排对比表 | 已建立 |
 | `.ai/hooks/pre-commit` | 防止向 `main` 直接提交业务代码与密钥文件 | 已建立 |
