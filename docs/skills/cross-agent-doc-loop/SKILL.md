@@ -16,7 +16,7 @@ description: >-
 
 让项目摆脱对单一 AI 聊天记录或私有记忆目录的依赖：通过受 Git 管理的 `context/`、`docs/`、按阶段接力的 `.ai/skills/` 与硬门禁脚本 `.ai/scripts/orchestrate.ps1`，确保在 Codex、Claude Code、Antigravity / Gemini、Cursor、OpenCode、DeepSeek Harness (`dsh`)、WorkBuddy、CodeBuddy、Trae、通义灵码 / Qoder、Qwen Code、文心快码 Comate 等国内外主流 Agent 中都能无缝接力开发，并始终按小白友好的 5 段式大白话汇报进展。
 
-**当前版本：v1.14.0**（对应项目基线 v1.0.23）。变更记录见文末。
+**当前版本：v1.15.0**（对应项目基线 v1.0.24）。变更记录见文末。
 
 ## 何时使用本 Skill
 
@@ -67,6 +67,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 | “报错了 / 卡住了 / 门禁不让过” | 先读 `.ai/skills/diagnosing-flow/SKILL.md` 的拦截对照表，定位根因再动手 |
 | “修 bug 定位太慢 / 这条报错从哪来” | 按 `diagnosing-flow` 第 0 步：读报错栈顶行号 → 查 `docs/PROJECT_MAP.md` 与根因关键词 → 只在命中文件搜索 → 查最近任务回执 → 写稳定复现测试；`fix/*` 交付填 `repro_cmd` 与 `root_cause` |
 | “程序太重 / 依赖太大 / 文档太长” | 依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积；`doctor` 看 `AGENTS.md`、技能与脚本超预算 `[WARN]`；`collect` 看单任务改动 `[BUDGET]` 提醒 |
+| “写代码别过度设计 / 审查意见怎么写” | 只写最小实现并先读清调用链；有意简化在代码处写 `SHORTCUT: <简化内容> \| 代价: <风险或限制> \| 替换时机: <何时必须改>`；`review_required: true` 时 `review_notes` 按四要素「做什么 / 哪里错 / 怎么修 / 不修会怎样」写，被拒发现连理由传给下一轮审查；收尾复盘用 `git grep -n "SHORTCUT:"` 登记 `docs/04_REVIEW.md` 技术债台账 |
 
 ## 日常开发运行规程（详见 [protocol-details.md](./references/protocol-details.md)）
 
@@ -107,6 +108,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.agent
 
 | 版本 | 日期 | 变更 |
 | :--- | :--- | :--- |
+| 1.15.0 | 2026-12-31 | 吸收 ponytail 适用点：`verification-before-done` 升 1.7（核心原则补「对方案偷懒，对阅读不偷懒」；`review_notes` 四要素「做什么 / 哪里错 / 怎么修 / 不修会怎样」；被拒发现连理由传给下一轮复审；代码质量核对 `SHORTCUT` 注释）；`writing-task-cards` 升 1.6（`review_required` 说明补四要素）；`AGENTS.md` 编码底线第 2 条补「读清楚再动手、汇报写明跳过项与风险」与 `SHORTCUT` 注释格式，第七节复盘用 `git grep -n "SHORTCUT:"` 登记技术债台账；`docs/04_REVIEW.md` 新增技术债台账章节；`collect` 门禁 2.5 缺四要素标签打印 `[WARN]` 不阻断，`dispatch` 口令提示四要素；`docs/WORKFLOW_REF.md`、`references/protocol-details.md`、`.ai/skills/INDEX.md`（升 1.9）与模板决策 D-29 同步；模板仍为 41 个文件 |
 | 1.14.0 | 2026-12-31 | 合并后分支彻底清理 + 派发并行校验 + 老项目偏离自检：`orchestrate.ps1` 新增 `Remove-TaskBranchArtifacts`（沙盒移除、`git worktree prune`、本地分支删除复核、`origin` 存在时删除远端同名分支，输出 `[CLEAN]`/`[WARN]`），`collect` 第 `[6/6]` 步与 `drop` 共用；`dispatch` 遇「分支存在但无沙盒」直接 `BLOCKED` 提示先 `drop`，沙盒已存在提示复用；新增 `Write-ParallelPlanReport` 与 `Get-WhitelistOverlap`，派发前输出 `[PARALLEL]` 可并行数或 `[SERIAL]` 逐波列出重叠文件与拆分建议；`sync` 待派发提示写清 READY 数量与并行校验入口；`doctor` 新增多端入口指针漂移 `[WARN]`（不计入 9 项）；`init-project.ps1` 新增第 `[3/6]` 步老项目偏离自检（旧 AGENTS.md/入口指针未含本流程规则、main 历史直提业务文件、非规范分支与残留任务分支、`core.hooksPath` 被替换、旧规则文件残留、初始化前未提交改动）并打印 loop 闭环指引；`AGENTS.md`、`WORKFLOW_REF.md`、`protocol-details.md`、模板 `CURRENT.md` 与决策 D-28 同步；临时仓库端到端 24 项断言全过；模板仍为 41 个文件 |
 | 1.13.0 | 2026-12-29 | 冗余清理能力扩展（参照电商总控工作台 GC 实践做通用化）：`orchestrate.ps1` 顶部新增 5 个配置：`$GcLegacyBuildPatterns` 回收超期旧构建目录（默认 `dist-*`、`build-*`，支持通配符，不含通配符时目录自身作为候选）、`$GcKeepBuildPaths` 始终保留当前构建路径（含父子包含保护，父目录不会被缓存规则整项回收）、`$GcReleaseDirPrefix` 回收旧安装包目录并始终保留最高版本/最新修改/`package.json` 的 `build.directories.output`/前缀加当前版本、`$GcTempWorkspaceDir` 回收系统临时区超期旧目录与本仓库注册的干净旧 worktree（脏或无法核验的进 `[KEEP]`，含 `.git` 的其他仓库目录跳过）、`$GcRootTestFilePatterns` 只回收仓库根目录被忽略的超期测试产物（子目录同名文件不动）；所有新目标仍须同时满足「被 `.gitignore` 忽略 + 无 tracked 文件 + 超期」，并做路径去重与目录联接跳过；`AGENTS.md`、`WORKFLOW_REF.md` 配置表与回收规则表、`references/protocol-details.md`、模板 `CURRENT.md` 与决策 D-27 同步；模板仍为 41 个文件，未新增技能或依赖 |
 | 1.12.0 | 2026-12-29 | 初始化脚本新增 `-UpgradeRules` 升级模式：默认模式仍只补齐缺失文件并保留已有规则；升级模式把已存在且与最新模板不一致的流程约束文件（`AGENTS.md`、多端入口指针、`.ai/` 下脚本/钩子/技能库、`docs/WORKFLOW_REF.md`）先按相对路径备份到 `.ai/logs/backup-<时间戳>/` 再覆盖，内容一致打印 `[LATEST]` 跳过；`context/` 与需求、契约、调研、项目地图、验收复盘、参考资料索引、用户文档等业务数据不覆盖，`.gitignore`、`.gitattributes`、两份共享文档仍走无损合并；`-Force` 仍为全量重置且优先；SKILL.md 同步升级说明与大白话指令 |

@@ -2,7 +2,7 @@
 name: writing-task-cards
 description: "契约冻结（docs/02_SPEC.md）完成、需要把需求拆成可并行执行的 Txx 任务卡时必须使用。拆卡粒度、白名单划分、依赖声明全部按本技能执行。"
 stage: 4
-version: "1.5"
+version: "1.6"
 next: verification-before-done
 ---
 
@@ -65,7 +65,7 @@ next: verification-before-done
 | `review_required` | 可选布尔值，默认 `false`。跨文件接口变化、新增或改动公共命令、数据结构变化、并发与删除逻辑填 `true`；仅内部文案、测试补充或小型修复填 `false` |
 | `TC-01` 到 `TC-03` | 分别覆盖正常主路径、边界空值、异常容错 |
 
-`review_required` 为 `true` 时，子会话交付前必须完成两阶段审查（规格符合度 + 代码质量），`HANDOVER` 的 `review_spec` 与 `review_quality` 均为 `PASS` 且 `review_notes` 非空，否则 `collect` 直接 `BLOCKED`。`dispatch` 会校验该字段类型，写成字符串或数字会被拦。
+`review_required` 为 `true` 时，子会话交付前必须完成两阶段审查（规格符合度 + 代码质量），`HANDOVER` 的 `review_spec` 与 `review_quality` 均为 `PASS` 且 `review_notes` 按四要素（做什么 / 哪里错 / 怎么修 / 不修会怎样）书写且非空，否则 `collect` 直接 `BLOCKED`；缺少四要素标签会打印 `[WARN]`。`dispatch` 会校验该字段类型，写成字符串或数字会被拦。
 
 `research_id` 由 `dispatch` 硬校验：填了编号但在调研报告里找不到，派发直接拦截。这条是防止「跳过调研直接开干」的物理闸门。
 

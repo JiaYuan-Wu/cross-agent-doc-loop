@@ -51,7 +51,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **`collect <Txx>` 六道硬门禁**：
   1. **门禁 0**：主仓库必须在 `main` 且 `git status --porcelain` 为空。
   2. **门禁 1**：沙盒 Worktree 必须无未提交改动。
-  3. **门禁 2、门禁 2.5 与门禁 2.6**：`HANDOVER` JSON 合法、`status == READY_FOR_MERGE`、`mve_passed == true`、`branch` 非空；`TASK-CONFIG.review_required == true` 时 `review_spec == PASS`、`review_quality == PASS` 且 `review_notes` 非空，否则拒绝合并；`fix/*` 修复任务必须填写 `repro_cmd`（复现命令）与 `root_cause`（一句话根因），缺一项即 `BLOCKED`。
+  3. **门禁 2、门禁 2.5 与门禁 2.6**：`HANDOVER` JSON 合法、`status == READY_FOR_MERGE`、`mve_passed == true`、`branch` 非空；`TASK-CONFIG.review_required == true` 时 `review_spec == PASS`、`review_quality == PASS` 且 `review_notes` 按四要素（做什么 / 哪里错 / 怎么修 / 不修会怎样）书写且非空，否则拒绝合并（缺四要素标签仅打印 `[WARN]`）；`fix/*` 修复任务必须填写 `repro_cmd`（复现命令）与 `root_cause`（一句话根因），缺一项即 `BLOCKED`。
   4. **门禁 3（`[1/6]`）**：校验沙盒当前分支与任务卡一致，物理核对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 全在 `TASK-CONFIG.whitelist` 内（配置取自 `main` 冻结卡，防篡改）；白名单含 `README.md` 或 `docs/小白操作手册.md` 直接拒绝合并；`user_doc` 非 `"N/A"` 时合并前校验分片路径规范、已入白名单、沙盒分片含一级标题与 `## README 摘要`、`## 小白操作手册` 两节且非空、现存分片均可解析、两份共享文档含自动汇总标记。
   5. **门禁 4（`[2/6]`）**：脚本在沙盒内亲自重跑 `verify_cmd`，退出码非 0 立即拦截。通过后统计 `git diff --numstat main...<branch>`，改动超过 8 个文件或约 400 行时打印 `[BUDGET]` 提醒（不阻断，由主会话复核范围与依赖）。
   6. **Squash + 冒烟 + 自动汇总 + 防篡改归档（`[3/6]`~`[6/6]`）**：合并前确认 `CURRENT.md` 有可更新版本行 → `git merge --squash` → 可选 `$SmokeTestCmd` → **扫描 `docs/user-docs/*.md` 重写 `README.md` 与 `docs/小白操作手册.md` 的自动标记区块** → **以 `main` 冻结原文 + 沙盒 `HANDOVER` 区块组合归档任务卡** → 通过 `<!-- MAP-TABLE-START/END -->` 局部更新 `docs/PROJECT_MAP.md`（任务号链接到归档任务卡，`root_cause` 写入摘要列）→ 追加 `context/SESSION_LOG.md`（含复现命令与根因）→ 解锁下游 `WAITING` 任务 → 同提交把 `context/CURRENT.md` 版本行改成下一个 tag → 写纯 LF `.ai/logs/.squash_allowlist` + `AI_SQUASH_MERGE=1` 提交 → **打同号主干版本 tag**（失败即报错退出，不打印 `[DONE]`、不清理沙盒） → `Remove-TaskBranchArtifacts` 清理：卸 Junction 移沙盒、`git worktree prune`、删除本地分支并复核、`origin` 存在且远端有同名分支时 `git push origin --delete`，输出 `[CLEAN]`/`[WARN]` → 重跑 `sync -NoAutoMerge`。
@@ -84,7 +84,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 | S2 | `research-open-source` | S1 出口达成 | `03_RESEARCH.md` 每个课题含 2 到 3 个候选、8 维对比、版本号、取舍结论与 Plan B |
 | S3 | `freezing-spec` | S2 出口达成 | `02_SPEC.md` 无「待填写」，数据模型、接口签名、错误码三节有可执行内容并获用户确认 |
 | S4 | `writing-task-cards` | `02_SPEC.md` 已冻结 | 白名单零重叠且不含共享汇总文档、`user_doc` 规范且分片写入白名单、`research_id` 可命中、依赖已归档、`verify_cmd` 可独立跑通、`review_required` 按改动面判定 |
-| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物、`review_required: true` 时 `review_spec`/`review_quality` 为 `PASS` 且 `review_notes` 非空 |
+| S5 | `verification-before-done` | 子会话完成实现 | `verify_cmd` 全绿、MVE 实测有证据、用户可见改动的功能分片已按格式写入、`git status` 无副产物、`review_required: true` 时 `review_spec`/`review_quality` 为 `PASS` 且 `review_notes` 按四要素（做什么 / 哪里错 / 怎么修 / 不修会怎样）非空 |
 | S0 | `diagnosing-flow` | 任意门禁拦截、日志停滞、技能未触发 | 已定位到具体根因并给出可执行修复命令 |
 
 加载规则：
@@ -114,13 +114,19 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\research-p
 
 脚本输出可直接粘进对比表；先绕过系统代理直连，失败再回退代理，兼容本机代理环境。
 
-## 5. `pre-commit` 钩子行为
+## 5. 编码节俭与技术债注释
+
+- 对方案偷懒，对阅读不偷懒：编码底线要求先读清调用链与约束再动手，汇报写明跳过的优化项与仍存在的风险。
+- 有意做的简化在代码处写 `SHORTCUT: <简化内容> | 代价: <风险或限制> | 替换时机: <何时必须改>`；主会话收尾复盘运行 `git grep -n "SHORTCUT:"` 汇总到 `docs/04_REVIEW.md` 技术债台账。
+- `review_required: true` 的 `review_notes` 四要素：`做什么` / `哪里错` / `怎么修` / `不修会怎样`；上一轮被拒的发现连理由写入记录，交给下一轮审查者先读。
+
+## 6. `pre-commit` 钩子行为
 
 - 所有分支拦截新增/修改 `.env`、`*.key`、`*.pem`、`credentials.json` 等密钥文件（清理删除放行；`.env.test`、`.env.example` 放行）。
 - `main` 分支仅放行：`docs/*`、`context/*`、`.ai/*`、`AGENTS.md`、`README.md`、`CLAUDE.md`、`GEMINI.md`、`WORKBUDDY.md`、`CODEBUDDY.md`、`QWEN.md`、`opencode.json`、`.cursor/rules/*`、`.trae/rules/*`、`.lingma/rules/*`、`.comate/rules/*`、`.dsh/rules/*`、`.gitignore`、`.gitattributes`，以及通过 `collect` 授权的白名单业务文件。
 - **软提醒机制**：在 `main` 提交 `docs/*` 或 Squash 合并业务代码时，若暂存区未包含 `context/CURRENT.md`，输出黄色 `[pre-commit 提醒]`（不拦截提交），提醒收尾前刷新热状态。
 
-## 6. 5 段式大白话汇报模板（主会话范例）
+## 7. 5 段式大白话汇报模板（主会话范例）
 
 ```markdown
 ### 1. 结论（实现了什么，采用什么方式）

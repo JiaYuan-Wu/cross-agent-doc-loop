@@ -2,7 +2,7 @@
 name: verification-before-done
 description: "子会话准备把 HANDOVER 标为 READY_FOR_MERGE 之前必须使用；主会话执行 collect 之前同样适用。用于确保每一条完成声明背后都有真实命令与真实输出。"
 stage: 5
-version: "1.6"
+version: "1.7"
 next: diagnosing-flow
 ---
 
@@ -11,6 +11,8 @@ next: diagnosing-flow
 ## 一、核心原则
 
 **证据优先于声明**。说「已通过」不产生任何价值，能贴出跑通的命令与输出才有价值。
+
+**对方案偷懒，对阅读不偷懒**。少写代码不等于少读代码：交付前把改动涉及的调用链、相关文件与约束读清楚；汇报时如实写明本次跳过的优化项与仍存在的风险（没有就写「无」）。
 
 ## 二、验证清单（缺一不可）
 
@@ -47,9 +49,14 @@ next: diagnosing-flow
 任务卡 `TASK-CONFIG.review_required` 为 `true` 时，`collect` 会硬校验 `HANDOVER` 的审查字段，缺一项即 `BLOCKED`：
 
 1. **规格符合度**：逐条对照 `docs/02_SPEC.md` 与任务卡第 3 节测试案例，列出每条是「符合」还是「不符合」。任一不符合，`review_spec` 只能填 `FAIL`。
-2. **代码质量**：检查是否越界修改白名单外文件、死代码、命名歧义、安全边界（输入校验、密钥、删除与并发）、错误处理是否吞掉异常。
-3. 输出格式固定为 `REVIEW: spec=PASS|FAIL quality=PASS|FAIL`，并把具体检查点与实际结论写进 `HANDOVER.review_notes`，不能只写「已审查」。
+2. **代码质量**：检查是否越界修改白名单外文件、死代码、命名歧义、安全边界（输入校验、密钥、删除与并发）、错误处理是否吞掉异常，以及有意简化处是否按 `AGENTS.md` 编码底线第 2 条写清 `SHORTCUT: <简化内容> | 代价: ... | 替换时机: ...` 注释。
+3. 输出格式固定为 `REVIEW: spec=PASS|FAIL quality=PASS|FAIL`。`HANDOVER.review_notes` 必须按四要素书写，不能只写「已审查」「无问题」：
+   - `做什么：<本次改动与审查覆盖的范围>`；
+   - `哪里错：<文件:行号 与问题描述；没有发现问题写「未发现问题」>`；
+   - `怎么修：<具体修复方式；无需修复写「无需修复」>`；
+   - `不修会怎样：<后果与影响范围；未发现问题写「不适用」>`。
 4. 任一 `FAIL`，先修复并重新跑第 0 到第 3 步再更新结论。`review_required: false` 时可选自审，但建议至少做一次规格符合度自查。
+5. **多轮复审**：上一轮审查提出但本轮决定不修的问题，必须在 `review_notes`（或 `context_notes`）写明「发现 + 不修的理由 + 后续处理建议」，下一轮审查者先读再判断，禁止同一问题反复提出或悄悄略过。
 
 ## 三、HANDOVER 填写要求
 
@@ -64,7 +71,7 @@ next: diagnosing-flow
 | `context_notes` | 坑点、踩过的错、后续会话需要注意的约定；写明是否触发配套文档以及更新的功能分片路径 |
 | `review_spec` | 规格符合度结论，只能填 `PASS` 或 `FAIL`；`review_required: true` 时必须为 `PASS` |
 | `review_quality` | 代码质量结论，只能填 `PASS` 或 `FAIL`；`review_required: true` 时必须为 `PASS` |
-| `review_notes` | 审查检查点、发现的问题与已修复结论；`review_required: true` 时不能为空 |
+| `review_notes` | 按四要素书写：`做什么` / `哪里错` / `怎么修` / `不修会怎样`；`review_required: true` 时不能为空，缺少四要素标签时 `collect` 打印 `[WARN]` |
 | `repro_cmd` | 最短稳定复现命令或测试命令；`fix/*` 任务必填，`collect` 硬校验非空，普通任务可留空 |
 | `root_cause` | 一句话根因；`fix/*` 任务必填，`collect` 硬校验非空，归档后写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md` 供检索 |
 
@@ -76,7 +83,7 @@ next: diagnosing-flow
 4. 禁止留下 `TODO` 占位后声明完成。
 5. 禁止跳过第 3 步直接把构建产物一起提交。
 6. 禁止把 `README.md` 或 `docs/小白操作手册.md` 写入任务白名单，禁止手改共享文档的自动汇总标记区块。
-7. 禁止在未完成审查或审查不通过时把 `review_spec` / `review_quality` 填为 `PASS`，也禁止用「已审查」「无问题」这类空话充当 `review_notes`。
+7. 禁止在未完成审查或审查不通过时把 `review_spec` / `review_quality` 填为 `PASS`；禁止用「已审查」「无问题」这类空话充当 `review_notes`，必须按四要素写明做什么、哪里错、怎么修、不修会怎样。
 8. 禁止捕获异常后吞掉原始堆栈只打印「失败」；禁止在 `fix/*` 任务完成后删除复现用例。
 
 ## 五、判断标准

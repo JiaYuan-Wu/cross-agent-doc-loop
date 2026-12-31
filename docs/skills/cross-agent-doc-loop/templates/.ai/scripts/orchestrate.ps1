@@ -1817,7 +1817,7 @@ switch ($Command) {
                 $sessionName = "$id-$($doc.title)"
                 $reviewHint = ""
                 if ($doc.config -and ($doc.config.PSObject.Properties.Name -contains "review_required") -and $doc.config.review_required -eq $true) {
-                    $reviewHint = " 本任务 TASK-CONFIG.review_required=true，HANDOVER 必须填写 review_spec、review_quality 均为 PASS 且 review_notes 非空，否则 collect 会拦截。"
+                    $reviewHint = " 本任务 TASK-CONFIG.review_required=true，HANDOVER 必须填写 review_spec、review_quality 均为 PASS，且 review_notes 按四要素写清（做什么 / 哪里错 / 怎么修 / 不修会怎样），否则 collect 会拦截。"
                 }
                 $prompt = "请严格遵循根目录 AGENTS.md 的【角色 B：子会话】协议，读取 docs/02_SPEC.md、docs/tasks/$($doc.file_name) 并只读参考 context/DECISIONS.md 与 context/ENV.md（严禁修改 context/），独立完成开发、测试与 MVE 实测，严格填写 HANDOVER JSON 块（如有坑点或跨会话交接建议请填在 context_notes）并提交到当前分支。" + $reviewHint
                 $dispatched += [PSCustomObject]@{ Id = $id; Session = $sessionName; Wave = $waveNo; Title = $doc.title; WtPath = $wtPath; Prompt = $prompt }
@@ -2053,6 +2053,13 @@ $($rows -join "`n")
                 Write-Host "[BLOCKED] 任务 $id 的 review_required 为 true，但 HANDOVER 审查记录不完整（要求 review_spec=PASS、review_quality=PASS 且 review_notes 非空），拒绝合并！" -ForegroundColor Red
                 Write-Host "  修复：按 .ai/skills/verification-before-done/SKILL.md 第 4 步完成两阶段审查，在沙盒任务卡 HANDOVER JSON 中补写三个字段并提交，再重跑 collect。" -ForegroundColor Yellow
                 exit 1
+            }
+            $missingReviewKeys = @()
+            foreach ($rk in @("做什么", "哪里错", "怎么修", "不修会怎样")) {
+                if ($rvNotes -notmatch [regex]::Escape($rk)) { $missingReviewKeys += $rk }
+            }
+            if ($missingReviewKeys.Count -gt 0) {
+                Write-Host "[WARN] 任务 $id 的 review_notes 缺少四要素中的: $($missingReviewKeys -join '、')；建议按「做什么 / 哪里错 / 怎么修 / 不修会怎样」书写，便于归档检索（不阻断合并）。" -ForegroundColor Yellow
             }
         }
         # 门禁 2.6：fix/* 修复任务必须留下复现命令与一句话根因，便于同类问题快速检索

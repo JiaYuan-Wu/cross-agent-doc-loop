@@ -228,3 +228,11 @@
   5. 文档同步：上游 `SKILL.md` 升 `v1.14.0`（对应项目 `v1.0.23`），`AGENTS.md`、`templates/docs/WORKFLOW_REF.md`、`references/protocol-details.md`、模板 `CURRENT.md`、模板决策 D-28 同步；项目 `AGENTS.md`、`docs/WORKFLOW_REF.md`、`README.md`、`docs/小白操作手册.md`、`docs/PROJECT_MAP.md`、`context/CURRENT.md` 更新；技能副本整体重建并脱敏 `SKILL.md`（`10319` → `$env:USERPROFILE`）。
 - **原因**：合并后残留的沙盒目录、分支与 worktree 元数据会占磁盘并干扰下一轮派发；一轮只跑一个子任务会线性拉长总时长，需在派发时显式校验并行机会并指出串行原因与拆分方向；老项目原有规则文件、main 直提历史与旧分支会让新流程形同摆设，需在初始化时体检并给出迁移指引。
 - **边界**：远端分支仅在 `origin` 存在且远端确有同名分支时删除，推送失败只告警不阻断；`doctor` 指针漂移只告警；老项目自检只提示不自动删除旧文件/旧分支或改写历史；`-UpgradeRules` 覆盖规则文件前会备份到 `.ai/logs/backup-*`。已用临时仓库端到端实测 24 项断言全过：① 老项目偏离识别 8 项（历史直提业务文件、非规范分支、旧规则文件、旧 AGENTS.md 提示 `-UpgradeRules`、loop 闭环打印）；② 并行校验 7 项（2 个不重叠任务输出 `[PARALLEL]` 并建 2 个沙盒、2 个共享 `src/shared.txt` 任务输出 `[SERIAL]` 与重叠原因、重复派发提示复用）；③ `collect` 清理 6 项（输出 `[CLEAN]` 含沙盒目录/本地分支/远端分支，沙盒目录、本地分支与远端分支均已删除，`collect` 正常 `[DONE]`，`doctor` 9 项 PASS）。`doctor` 在项目仓库保持 9 项 PASS。
+## D-30：吸收 ponytail 的编码节俭与审查纪律
+- **结论**：
+  1. `AGENTS.md` 编码底线标题补入 ponytail；第 2 条扩写为「对方案偷懒，对阅读不偷懒」：动手前读清调用链、相关文件与约束，交付汇报写明本次跳过的优化项与仍存在的风险；有意简化处写 `SHORTCUT: <简化内容> | 代价: <风险或限制> | 替换时机: <何时必须改>` 注释；第七节收尾复盘用 `git grep -n "SHORTCUT:"` 汇总进 `docs/04_REVIEW.md` 新增的第五节技术债台账。
+  2. `verification-before-done` 升 1.7：核心原则补「少写代码不等于少读代码」；第 4 步 `review_notes` 必须按四要素书写（`做什么` / `哪里错` / `怎么修` / `不修会怎样`）；上一轮提出但本轮决定不修的问题写明「发现 + 不修理由 + 后续建议」，供下一轮审查者先读；代码质量检查纳入 `SHORTCUT` 注释核对。
+  3. `writing-task-cards` 升 1.6：`review_required` 说明补四要素；`collect` 门禁 2.5 仍硬校验 `review_notes` 非空，缺四要素标签时打印 `[WARN]` 不阻断；`dispatch` 口令提示四要素写法。
+  4. 文档同步：上游 `SKILL.md` 升 `v1.15.0`（对应项目 `v1.0.24`），`templates/AGENTS.md`、`templates/docs/WORKFLOW_REF.md`、`templates/docs/04_REVIEW.md`、`references/protocol-details.md`、`.ai/skills/INDEX.md`（升 1.9）、模板决策 D-29 同步；项目 `AGENTS.md`、`docs/WORKFLOW_REF.md`、`docs/04_REVIEW.md`、`.ai/skills/` 三文件、`docs/skills/` 副本（重建并脱敏）、`README.md`、`docs/小白操作手册.md`、`context/CURRENT.md` 更新并追加本决策；模板保持 41 个文件，未新增技能或依赖。
+- **原因**：ponytail 的减法阶梯与本项目编码底线「简洁第一」一致，但它的编排能力无法替代本流程；可补的三点纪律是审查意见四要素、被拒发现连理由传给下一轮审查、有意简化用注释留痕并汇总成技术债台账，避免审查记录退化成「已审查」、简化变成无人知晓的暗坑。
+- **边界**：四要素只做 `[WARN]` 软校验，不新增合并阻断面；`SHORTCUT` 注释靠子会话自觉与审查抽查，不做强制门禁；多端入口指针漂移 `[WARN]` 已在 D-29 落地。已用临时仓库端到端实测：`review_required: true` 任务 `review_notes` 仅写「已审查」时 `collect` 正常合并并打印 `[WARN] 缺少四要素中的: 做什么、哪里错、怎么修、不修会怎样`；按四要素填写后无该告警，`doctor` 9 项 PASS。

@@ -45,7 +45,7 @@ branch: feat/T01-slug
 
 `user_doc` 为必填字段：用户可见改动填功能分片路径（必须同时在 `whitelist` 中），纯内部改动填 `"N/A"`。`README.md` 与 `docs/小白操作手册.md` 是共享汇总文档，严禁写进 `whitelist`；`dispatch` 会直接拦截，`collect` 会拒绝合并。用户可见的功能说明按下方分片模板写。
 
-`review_required` 为可选布尔值，默认 `false`：跨文件接口变化、新增或改动公共命令、数据结构变化、并发与删除逻辑填 `true`，其余填 `false`。填 `true` 时，子会话必须完成 `verification-before-done` 第 4 步两阶段审查，`HANDOVER` 的 `review_spec` 与 `review_quality` 均为 `"PASS"` 且 `review_notes` 非空，否则 `collect` 拒绝合并；写成字符串或数字会被 `dispatch` 拦截。
+`review_required` 为可选布尔值，默认 `false`：跨文件接口变化、新增或改动公共命令、数据结构变化、并发与删除逻辑填 `true`，其余填 `false`。填 `true` 时，子会话必须完成 `verification-before-done` 第 4 步两阶段审查，`HANDOVER` 的 `review_spec` 与 `review_quality` 均为 `"PASS"` 且 `review_notes` 按四要素（`做什么` / `哪里错` / `怎么修` / `不修会怎样`）书写且非空，否则 `collect` 拒绝合并；缺少四要素标签时只打印 `[WARN]` 不阻断。写成字符串或数字会被 `dispatch` 拦截。
 
 ## 3. 交付形式与必过测试案例
 - **对外接口/命令**：`<精确签名或 CLI 用法>`
@@ -80,6 +80,10 @@ branch: feat/T01-slug
 ```
 <!-- HANDOVER-END -->
 ````
+
+`review_notes` 四要素写法：`做什么：<改动与审查范围>`；`哪里错：<文件:行号 与问题，没有写未发现问题>`；`怎么修：<修复方式，无需修复写无需修复>`；`不修会怎样：<后果与影响范围，没有写不适用>`。上一轮审查提出但本轮决定不修的问题，必须写明「发现 + 不修理由 + 后续建议」，供下一轮审查者先读。
+
+有意做的简化在代码处写 `SHORTCUT: <简化内容> | 代价: <风险或限制> | 替换时机: <何时必须改>`，主会话收尾复盘时运行 `git grep -n "SHORTCUT:"` 汇总进 `docs/04_REVIEW.md` 的技术债台账。
 
 `repro_cmd` 与 `root_cause` 是修复任务必填字段：`fix/*` 任务必须填写「最短稳定复现命令或测试命令」与「一句话根因」，`collect` 门禁 2.6 校验非空，归档时根因自动写入 `docs/PROJECT_MAP.md` 摘要列与 `context/SESSION_LOG.md`，便于后续按关键词检索；普通 `feat/*` 任务可留空。
 
@@ -146,7 +150,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 
 1. **主仓库状态核验**（门禁 0）：必须在 `main` 分支且 `git status --porcelain` 为空。
 2. **沙盒漏提交检查**（门禁 1）：沙盒有未提交改动则拒绝合并。
-3. **交接回执完整性**（门禁 2、门禁 2.5 与门禁 2.6）：`HANDOVER` JSON 缺失、`status` 不为 `READY_FOR_MERGE` 或 `mve_passed` 不为 `true` 则拒绝合并，且要求 `branch` 非空；任务卡 `TASK-CONFIG.review_required` 为 `true` 时，`review_spec` 与 `review_quality` 不为 `PASS` 或 `review_notes` 为空同样拒绝合并；`fix/*` 修复任务的 `repro_cmd` 或 `root_cause` 为空也拒绝合并。
+3. **交接回执完整性**（门禁 2、门禁 2.5 与门禁 2.6）：`HANDOVER` JSON 缺失、`status` 不为 `READY_FOR_MERGE` 或 `mve_passed` 不为 `true` 则拒绝合并，且要求 `branch` 非空；任务卡 `TASK-CONFIG.review_required` 为 `true` 时，`review_spec` 与 `review_quality` 不为 `PASS` 或 `review_notes` 为空同样拒绝合并（`review_notes` 缺四要素标签只打印 `[WARN]`）；`fix/*` 修复任务的 `repro_cmd` 或 `root_cause` 为空也拒绝合并。
 4. **文件白名单物理核查**（门禁 3，`[1/6]`）：校对沙盒当前分支与任务卡一致，比对 `git -c core.quotepath=false diff --name-only --no-renames main...<branch>` 与 `TASK-CONFIG.whitelist`，越界文件一律拦截；任务卡 `whitelist` 含 `README.md` 或 `docs/小白操作手册.md` 时直接拒绝合并。
 5. **验收命令实测**（门禁 4，`[2/6]`）：在沙盒内亲自重跑 `verify_cmd`，退出码非 0 则拦截。
 6. **主干集成冒烟与防篡改归档**（`[3/6]`~`[6/6]`）：Squash 合并后、Commit 前在 `main` 跑 `$SmokeTestCmd`；归档任务卡保留 `main` 冻结的规则/白名单区，仅拼入沙盒 `HANDOVER` 回执，防止归档文档被篡改。合并前先确认 `context/CURRENT.md` 存在可更新的版本行；提交时同提交把版本号写成下一个 tag，提交成功后打该 tag；tag 失败直接报错退出并提示修复命令，不打印 `[DONE]`、不清理沙盒。清理阶段由 `Remove-TaskBranchArtifacts` 统一完成：移除沙盒目录 -> `git worktree prune` -> 删除本地分支并复核确实已删除 -> 若存在 `origin` 远程且远端有同名分支则 `git push origin --delete`；逐项输出 `[CLEAN]`，失败打印 `[WARN]` 与手动修复命令，不阻断 `[DONE]`。
@@ -234,6 +238,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\.ai\scripts\orchestrat
 - **分发形态**：`dispatch` 输出的会话名格式为 `T<编号>-<任务目标>`。分发子任务时，在当前智能体项目下为每个任务新建任务对话，同波次可同时开多个对话并行执行。
 - **垃圾回收**：`sync` 与 `dispatch` 末尾自动调用 `Invoke-GarbageCollection`（保留期 7 天），`collect` 收尾重跑 `sync` 时同样清理，主仓库不在 `main` 时整体跳过；除日志/备份/沙盒/分支/缓存/临时文件外，还会回收超期旧构建、旧安装包目录、仓库根目录旧测试产物，以及配置后的系统临时区旧目录与外部旧沙盒；`$GcKeepBuildPaths` 与缓存回收有包含关系时整项跳过；`doctor` 发现可回收残留会输出 `[WARN]` 与 `gc -Apply` 命令；删除单个对象失败只打印 `[KEEP]` 原因并继续；`sync -NoGC` 可关闭当次回收。
 - **定位与轻量化闭环**：`fix/*` 归档时 `root_cause` 与 `repro_cmd` 自动写入 `PROJECT_MAP.md` 摘要与 `SESSION_LOG.md`；`doctor` 对 `AGENTS.md`、单个 `SKILL.md` 与 `orchestrate.ps1` 超预算输出 `[WARN]`，`collect` 对单任务改动超预算输出 `[BUDGET]`，均不影响 9 项 PASS/FAIL 计数。
+- **简化注释与技术债台账**：有意简化处按 `AGENTS.md` 编码底线第 2 条写 `SHORTCUT: <简化内容> | 代价: <风险或限制> | 替换时机: <何时必须改>` 注释；主会话收尾复盘运行 `git grep -n "SHORTCUT:"`，汇总登记到 `docs/04_REVIEW.md` 第五节技术债台账。
 - **合并后分支清理**：`collect` 与 `drop` 共用 `Remove-TaskBranchArtifacts`：移除沙盒 -> `git worktree prune` -> `git branch -D` 后复核本地分支确已消失 -> `origin` 存在且远端有同名分支时 `git push origin --delete` -> 输出 `[CLEAN]` 或 `[WARN]` 摘要。`dispatch` 遇到「分支存在但无沙盒」直接 `BLOCKED` 并提示先 `drop Txx`；`doctor` 对多端入口指针未同时指向 `AGENTS.md` 与 `context/CURRENT.md` 的情况输出 `[WARN]`（不参与 9 项判定）。
 
 ---

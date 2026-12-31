@@ -7,7 +7,7 @@
 - 一套已就绪的项目骨架：根目录的 `AGENTS.md`、`context/`、`docs/`、`.ai/` 与各编辑器入口指针。
 - 可复用的 `cross-agent-doc-loop` 技能包：完整副本位于 [`docs/skills/cross-agent-doc-loop/`](docs/skills/cross-agent-doc-loop/)，可用一个脚本把同一套骨架部署到任意新老项目。
 
-当前版本：`v1.0.23`（项目骨架），技能包版本：`v1.14.0`。
+当前版本：`v1.0.24`（项目骨架），技能包版本：`v1.15.0`。
 
 ## 已具备的能力
 
@@ -18,8 +18,8 @@
 | 流程技能接力 | `.ai/skills/INDEX.md` 与 6 个 `SKILL.md` | S1 需求拷问 → S2 开源调研 → S3 契约冻结 → S4 拆任务卡 → S5 完成前核验（含 TDD 最小循环与两阶段审查），S0 为故障诊断与系统化调试；修 bug 先按报错与项目地图缩小到文件与函数，再复现与修复 |
 | 调度引擎与硬门禁 | `.ai/scripts/orchestrate.ps1` | `sync`、`doctor`、`dispatch`、`collect`、`tag`、`drop`、`gc` 与 `help` 八个命令 |
 | 合并后分支清理与派发并行校验 | `collect`、`drop`、`dispatch` | `collect` 合并后与 `drop` 销毁后统一清理沙盒目录、本地任务分支、已推送的远端同名分支并执行 `git worktree prune`，输出 `[CLEAN]`/`[WARN]`；`dispatch` 派发前输出 `[PARALLEL]` 可并行数量与波次，或 `[SERIAL]` 逐波列出重叠文件与拆分建议；分支存在但缺沙盒直接 `BLOCKED` 并提示先 `drop`；沙盒已存在提示复用 |
-| 审查门禁与规模分级 | 任务卡 `review_required` 字段 | 跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`，`collect` 校验 `HANDOVER` 的 `review_spec`、`review_quality` 为 `PASS` 且 `review_notes` 非空；L/M、S、XS 三级分流，小改动走轻流程 |
-| 定位提速与轻量化 | `fix/*` 的 `repro_cmd`、`root_cause` 与体量预算 | 修复任务必须填写复现命令与一句话根因，`collect` 门禁 2.6 硬校验，根因归档写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md` 供检索；依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积与传递依赖；`doctor` 对 `AGENTS.md`、技能与脚本超预算打印 `[WARN]`，`collect` 对单任务改动超过 8 文件或约 400 行打印 `[BUDGET]`，均不阻断；多端入口指针未同时指向 `AGENTS.md` 与 `context/CURRENT.md` 时额外输出 `[WARN]`（不参与 9 项判定） |
+| 审查门禁与规模分级 | 任务卡 `review_required` 字段 | 跨文件接口、公共命令、数据结构、并发与删除逻辑填 `true`，`collect` 校验 `HANDOVER` 的 `review_spec`、`review_quality` 为 `PASS` 且 `review_notes` 按四要素（做什么 / 哪里错 / 怎么修 / 不修会怎样）书写，缺四要素标签打印 `[WARN]` 不阻断，被拒发现连理由传给下一轮审查；L/M、S、XS 三级分流，小改动走轻流程 |
+| 定位提速与轻量化 | `fix/*` 的 `repro_cmd`、`root_cause` 与体量预算 | 修复任务必须填写复现命令与一句话根因，`collect` 门禁 2.6 硬校验，根因归档写入 `docs/PROJECT_MAP.md` 与 `context/SESSION_LOG.md` 供检索；依赖按「原生能力 > 标准库 > 小型库 > 重型框架」选择并登记体积与传递依赖；`doctor` 对 `AGENTS.md`、技能与脚本超预算打印 `[WARN]`，`collect` 对单任务改动超过 8 文件或约 400 行打印 `[BUDGET]`，均不阻断；多端入口指针未同时指向 `AGENTS.md` 与 `context/CURRENT.md` 时额外输出 `[WARN]`（不参与 9 项判定）；有意简化处在代码里写 `SHORTCUT: <简化内容> | 代价: <风险或限制> | 替换时机: <何时必须改>` 注释，收尾复盘用 `git grep -n "SHORTCUT:"` 登记到 `docs/04_REVIEW.md` 技术债台账 |
 | 项目地图归档链接 | `docs/PROJECT_MAP.md` 任务号列 | `collect` 归档任务卡时在模块登记表追加一行，任务号自动生成指向 `docs/archive/<YYYY-MM>/` 归档任务卡的相对链接，点开即可查看 `HANDOVER` 回执与根因；路径分段自动 URL 编码，归档文件缺失时退回纯文本任务号 |
 | 防直推钩子 | `.ai/hooks/pre-commit` | 拦截向 `main` 直接提交业务代码与密钥文件 |
 | 开源调研采集 | `.ai/scripts/research-probe.ps1` | 一次拉取多个候选仓库的 Star、License、最近提交与归档状态，输出对比表 |
@@ -106,4 +106,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\docs\skills\cross-agen
 - 定位提速与轻量化中的体量提醒（`[WARN]` 与 `[BUDGET]`）只提示不阻断，阈值可在 `.ai/scripts/orchestrate.ps1` 顶部调整；根因内容是否准确无法由脚本判断，合并后由主会话收尾复盘抽查；`fix/*` 的 `repro_cmd` 与 `root_cause` 非空校验只针对修复任务。
 - 项目地图归档链接只对之后新归档的任务生效，历史行保持纯文本任务号；归档文件被手工删除时链接会失效。
 - 远端分支只在仓库配置了 `origin` 且远端确有同名分支时才由 `collect`/`drop` 删除，推送失败只打印 `[WARN]` 与手动命令；老项目偏离自检只提示不自动删除旧文件、旧分支或改写 Git 历史。
+- 审查四要素（做什么 / 哪里错 / 怎么修 / 不修会怎样）与 `SHORTCUT` 简化注释靠子会话遵守与审查抽查，`collect` 只对 `review_notes` 缺四要素标签打印 `[WARN]` 不阻断合并。
 - 仓库未附加开源许可证文件，默认保留所有权利；如需再分发或商用，请先联系仓库作者。
